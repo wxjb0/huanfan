@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ArtVerse 绘境星河 - AI 图片生成器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', 'SF Pro Display', 'SF Pro Text', 'Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            apple: {
+              bg: '#000000',
+              card: '#1C1C1E',
+              elevated: '#2C2C2E',
+              fill: '#3A3A3C',
+              separator: '#38383A',
+              label: '#FFFFFF',
+              secondary: 'rgba(235,235,245,0.6)',
+              tertiary: 'rgba(235,235,245,0.3)',
+              blue: '#007AFF',
+              green: '#34C759',
+              red: '#FF3B30',
+              orange: '#FF9500',
+            }
+          },
+          borderRadius: {
+            'apple': '12px',
+            'apple-lg': '16px',
+            'apple-xl': '20px',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui, sans-serif;
+      background: #000000;
+      color: #FFFFFF;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    ::selection { background: rgba(0,122,255,0.3); }
+
+    /* Glass card */
+    .glass {
+      background: rgba(28, 28, 30, 0.8);
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      box-shadow: 0 0 0 0.5px rgba(255,255,255,0.05), 0 2px 8px rgba(0,0,0,0.3);
+    }
+
+    /* Buttons */
+    .btn-apple-primary {
+      background: #007AFF;
+      color: #FFFFFF;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+    .btn-apple-primary:hover { background: #0066D6; }
+    .btn-apple-primary:active { background: #005BBB; }
+    .btn-apple-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-apple-secondary {
+      background: rgba(255,255,255,0.12);
+      color: #FFFFFF;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+    .btn-apple-secondary:hover { background: rgba(255,255,255,0.18); }
+
+    .btn-apple-ghost {
+      background: transparent;
+      color: #007AFF;
+      border: none;
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+    .btn-apple-ghost:hover { background: rgba(0,122,255,0.1); }
+    .btn-apple-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Segmented control */
+    .segmented-control {
+      display: flex;
+      background: rgba(255,255,255,0.08);
+      border-radius: 8px;
+      padding: 2px;
+      position: relative;
+    }
+    .segmented-item {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      text-align: center;
+      color: rgba(255,255,255,0.5);
+      transition: color 0.2s ease;
+      cursor: pointer;
+      position: relative;
+      z-index: 1;
+      border: none;
+      background: transparent;
+      white-space: nowrap;
+    }
+    .segmented-item.active { color: #FFFFFF; }
+    .segmented-item.active::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: rgba(255,255,255,0.12);
+      border-radius: 7px;
+      z-index: -1;
+    }
+
+    /* Apple input */
+    .apple-input {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 12px 14px;
+      color: #FFFFFF;
+      font-size: 15px;
+      font-family: inherit;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      outline: none;
+      width: 100%;
+    }
+    .apple-input::placeholder { color: rgba(255,255,255,0.25); }
+    .apple-input:focus {
+      border-color: rgba(0,122,255,0.6);
+      box-shadow: 0 0 0 3px rgba(0,122,255,0.15);
+    }
+
+    /* Sidebar */
+    .sidebar {
+      background: rgba(28, 28, 30, 0.95);
+      backdrop-filter: blur(40px) saturate(180%);
+      -webkit-backdrop-filter: blur(40px) saturate(180%);
+      border-right: 0.5px solid rgba(255,255,255,0.08);
+    }
+    .sidebar-header {
+      padding: 20px 20px 16px;
+      border-bottom: 0.5px solid rgba(255,255,255,0.08);
+    }
+
+    /* History item */
+    .history-item {
+      transition: background 0.15s ease;
+      border-radius: 10px;
+    }
+    .history-item:hover { background: rgba(255,255,255,0.06); }
+    .history-delete {
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .history-item:hover .history-delete { opacity: 1; }
+
+    /* Spinner */
+    .spinner {
+      border: 2px solid rgba(255,255,255,0.08);
+      border-top-color: #FFFFFF;
+      border-radius: 50%;
+      width: 20px;
+      height: 20px;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Modal */
+    .modal-overlay {
+      background: rgba(0,0,0,0.5);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .modal-content {
+      background: #1C1C1E;
+      border-radius: 16px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+
+    /* Toast */
+    .toast {
+      background: rgba(44, 44, 46, 0.95);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-radius: 12px;
+      animation: toastIn 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(16px) scale(0.96); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* Lightbox */
+    .lightbox { animation: lightboxIn 0.25s ease-out; }
+    @keyframes lightboxIn { from { opacity: 0; } to { opacity: 1; } }
+    .lightbox-img { animation: lightboxImgIn 0.3s ease-out; }
+    @keyframes lightboxImgIn {
+      from { opacity: 0; transform: scale(0.92); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    /* Fade in */
+    .fade-in { animation: fadeIn 0.4s ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
+
+    /* Sidebar mobile */
+    @media (max-width: 1023px) {
+      .sidebar {
+        position: fixed;
+        top: 0; left: 0; bottom: 0;
+        z-index: 40;
+        width: 280px;
+        transform: translateX(-100%);
+        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      .sidebar.sidebar-open { transform: translateX(0); }
+      .sidebar-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,0.4);
+        z-index: 35;
+      }
+      .sidebar-overlay.sidebar-open { display: block; }
+    }
+    @media (min-width: 1024px) {
+      .sidebar-overlay { display: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-6 right-6 z-50 flex flex-col gap-2"></div>
+
+  <!-- Sidebar Overlay (mobile) -->
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+
+  <div class="flex min-h-screen">
+    <!-- Sidebar: History -->
+    <aside id="sidebar" class="sidebar w-72 flex flex-col shrink-0">
+      <div class="sidebar-header">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-8 h-8 rounded-lg bg-apple-blue flex items-center justify-center">
+              <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                <path d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z"/>
+              </svg>
+            </div>
+            <span class="text-[13px] font-semibold text-apple-secondary">生成历史</span>
+          </div>
+          <button id="clear-history-btn" class="p-1.5 rounded-lg hover:bg-white/[0.06] transition-colors text-apple-tertiary hover:text-apple-red" title="清空历史">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="history-list" class="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
+        <div id="empty-history" class="flex flex-col items-center justify-center h-full text-apple-tertiary text-[13px]">
+          <svg class="w-10 h-10 mb-3 opacity-30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"/>
+          </svg>
+          <p>暂无生成记录</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col overflow-y-auto">
+      <!-- Header -->
+      <header class="px-6 py-4 flex items-center justify-between border-b border-white/[0.08]">
+        <div class="flex items-center gap-3">
+          <button id="sidebar-toggle" class="lg:hidden p-2 rounded-apple hover:bg-white/[0.06] transition-colors">
+            <svg class="w-5 h-5 text-apple-secondary" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/>
+            </svg>
+          </button>
+          <div>
+            <h1 class="text-[22px] font-bold text-white tracking-tight">ArtVerse</h1>
+            <p class="text-[11px] text-apple-tertiary -mt-0.5">绘境星河 · AI 图片生成器</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-4">
+          <span class="text-[11px] text-apple-tertiary hidden sm:block">Powered by Zhipu AI</span>
+          <button id="settings-btn" class="p-2 rounded-apple hover:bg-white/[0.06] transition-colors" title="设置 API Key">
+            <svg class="w-5 h-5 text-apple-secondary" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/>
+              <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Settings Modal -->
+      <div id="settings-modal" class="fixed inset-0 z-50 hidden">
+        <div class="modal-overlay absolute inset-0" id="settings-overlay"></div>
+        <div class="absolute inset-0 flex items-center justify-center p-4">
+          <div class="modal-content w-full max-w-sm p-6 relative z-10">
+            <div class="flex items-center justify-between mb-5">
+              <h3 class="text-[17px] font-semibold text-white">API 设置</h3>
+              <button id="settings-close" class="p-1.5 rounded-full hover:bg-white/[0.08] transition-colors">
+                <svg class="w-5 h-5 text-apple-secondary" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                  <path d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+              </button>
+            </div>
+            <div class="space-y-4">
+              <div>
+                <label class="block text-[13px] text-apple-secondary mb-2">智谱 AI API Key</label>
+                <input
+                  id="api-key-input"
+                  type="password"
+                  placeholder="xxxxxxx.yyyyyyy"
+                  class="apple-input text-[15px]"
+                >
+                <p class="text-[11px] text-apple-tertiary mt-2">前往 <a href="https://open.bigmodel.cn" target="_blank" class="text-apple-blue hover:underline">open.bigmodel.cn</a> 获取 API Key</p>
+              </div>
+              <div>
+                <label class="block text-[13px] text-apple-secondary mb-2">模型</label>
+                <select id="model-select" class="apple-input text-[15px] appearance-none cursor-pointer">
+                  <option value="cogview-4" class="bg-apple-card">CogView-4（推荐）</option>
+                  <option value="cogview-3-plus" class="bg-apple-card">CogView-3-Plus</option>
+                  <option value="cogview-3" class="bg-apple-card">CogView-3</option>
+                </select>
+              </div>
+              <button id="save-settings-btn" class="btn-apple-primary w-full py-3 rounded-apple text-[17px] font-semibold">
+                保存设置
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Content Area -->
+      <div class="flex-1 p-6 md:p-8 max-w-4xl mx-auto w-full">
+        <!-- Prompt Input -->
+        <div class="glass rounded-apple-lg p-5 mb-5">
+          <label class="block text-[13px] font-medium text-apple-secondary mb-3">图片描述</label>
+          <textarea
+            id="prompt-input"
+            rows="4"
+            placeholder="描述你想要生成的图片，例如：一只在星空下奔跑的白色独角兽..."
+            class="apple-input resize-none leading-relaxed"
+          ></textarea>
+          <div class="flex items-center justify-between mt-3">
+            <span id="char-count" class="text-[11px] text-apple-tertiary">0 / 500</span>
+            <button id="optimize-btn" class="btn-apple-ghost flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                <path d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"/>
+              </svg>
+              优化提示词
+            </button>
+          </div>
+        </div>
+
+        <!-- Parameters -->
+        <div class="glass rounded-apple-lg p-5 mb-5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div>
+              <label class="block text-[13px] font-medium text-apple-secondary mb-2">图片尺寸</label>
+              <div class="segmented-control" id="size-options">
+                <button class="segmented-item active" data-size="1024x1024">1:1</button>
+                <button class="segmented-item" data-size="1440x720">2:1</button>
+                <button class="segmented-item" data-size="720x1440">1:2</button>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[13px] font-medium text-apple-secondary mb-2">图片风格</label>
+              <div class="segmented-control" id="style-options">
+                <button class="segmented-item active" data-style="general">通用</button>
+                <button class="segmented-item" data-style="3d">3D</button>
+                <button class="segmented-item" data-style="anime">动漫</button>
+                <button class="segmented-item" data-style="oil_painting">油画</button>
+                <button class="segmented-item" data-style="watercolor">水彩</button>
+                <button class="segmented-item" data-style="sketch">素描</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Button -->
+        <div class="mb-6">
+          <button id="generate-btn" class="btn-apple-primary w-full flex items-center justify-center gap-2.5 py-3.5 rounded-apple text-[17px] font-semibold">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z"/>
+            </svg>
+            <span>生成图片</span>
+          </button>
+        </div>
+
+        <!-- Image Display Area -->
+        <div id="image-display" class="glass rounded-apple-lg overflow-hidden mb-6 hidden">
+          <div id="loading-state" class="hidden">
+            <div class="flex flex-col items-center justify-center py-16 px-6">
+              <div class="spinner mb-4"></div>
+              <p class="text-[15px] text-apple-secondary">正在生成图片，请稍候...</p>
+              <p id="loading-hint" class="text-[13px] text-apple-tertiary mt-1">AI 正在根据你的描述创作中，通常需要 10-30 秒</p>
+            </div>
+          </div>
+          <div id="result-state" class="hidden">
+            <div class="relative group">
+              <img id="generated-image" class="w-full" alt="Generated image">
+              <div class="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+              <div class="absolute bottom-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                <button id="download-btn" class="btn-apple-secondary flex items-center gap-1.5 px-3 py-1.5 rounded-apple text-[13px] font-medium">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                    <path d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+                  </svg>
+                  下载
+                </button>
+              </div>
+            </div>
+            <div class="p-3 border-t border-white/[0.08]">
+              <p id="prompt-display" class="text-[11px] text-apple-tertiary line-clamp-2"></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Empty State -->
+        <div id="empty-state" class="flex flex-col items-center justify-center py-20 text-center">
+          <div class="w-16 h-16 rounded-apple-lg bg-white/[0.06] flex items-center justify-center mb-5">
+            <svg class="w-8 h-8 text-apple-tertiary" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+              <path d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"/>
+            </svg>
+          </div>
+          <h3 class="text-[17px] font-semibold text-apple-secondary mb-2">开始创作</h3>
+          <p class="text-[13px] text-apple-tertiary max-w-xs">输入图片描述，选择参数，点击生成按钮即可创作你的 AI 图片</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="fixed inset-0 z-[60] hidden lightbox">
+    <div class="absolute inset-0 bg-black/[0.92] backdrop-blur-xl" id="lightbox-overlay"></div>
+    <div class="absolute inset-0 flex items-center justify-center p-4 md:p-8">
+      <button id="lightbox-close" class="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-white/[0.12] hover:bg-white/[0.2] flex items-center justify-center transition-colors">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+          <path d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+      <img id="lightbox-img" class="lightbox-img max-w-full max-h-[85vh] object-contain rounded-apple-lg shadow-2xl" alt="Full size image">
+      <div class="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-4">
+        <p id="lightbox-prompt" class="text-[11px] text-apple-secondary line-clamp-2 bg-black/50 backdrop-blur-md rounded-apple px-3 py-2 max-w-xl"></p>
+        <button id="lightbox-download" class="btn-apple-secondary shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-apple text-[13px] font-medium">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+            <path d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+          </svg>
+          下载
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
