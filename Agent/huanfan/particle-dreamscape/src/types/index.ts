@@ -54,17 +54,6 @@ export interface StyleConfig {
     intensity: number;
     threshold: number;
   };
-  particle: {
-    speed: number;
-    density: number;
-    size: number;
-    glow: number;
-  };
-  camera: {
-    autoRotateSpeed: number;
-    distance: number;
-    fov: number;
-  };
 }
 
 // 应用状态

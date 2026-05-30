@@ -374,15 +374,6 @@ class ParticleDreamscape {
     const backgroundParticles = new THREE.Points(geometry, material);
     this.backgroundParticles = backgroundParticles;
     this.engine.scene.add(backgroundParticles);
-
-    // 创建第二颗星球 (土星风格)
-    this.createSecondPlanet();
-
-    // 创建火焰拖尾系统
-    this.createFireTrailSystem();
-
-    // 创建冰霜拖尾系统
-    this.createIceTrailSystem();
   }
 
   private createSecondPlanet(): void {
@@ -992,6 +983,17 @@ class ParticleDreamscape {
 
       // 更新光晕颜色
       this.updateGlowColors(style.colors.primary, style.colors.accent);
+
+      // 更新第二颗星球颜色
+      if (this.secondPlanetSystem) {
+        this.secondPlanetSystem.setColors(style.colors.particles.sphere);
+      }
+      if (this.secondInnerRingSystem) {
+        this.secondInnerRingSystem.setColors(style.colors.particles.ring);
+      }
+      if (this.secondOuterRingSystem) {
+        this.secondOuterRingSystem.setColors(style.colors.particles.ring);
+      }
     });
 
     // 设置 UI 状态变更回调

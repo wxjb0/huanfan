@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import * as TWEEN from '@tweenjs/tween.js';
 import { StyleConfig } from '../types';
 
 // 预定义风格 - 每种风格有鲜明的视觉差异
@@ -34,17 +33,6 @@ export const styles: Record<string, StyleConfig> = {
       intensity: 0.5,
       threshold: 0.7,
     },
-    particle: {
-      speed: 1.0,
-      density: 1.0,
-      size: 1.0,
-      glow: 1.0,
-    },
-    camera: {
-      autoRotateSpeed: 0.5,
-      distance: 35,
-      fov: 60,
-    },
   },
   classic: {
     name: '经典',
@@ -73,17 +61,6 @@ export const styles: Record<string, StyleConfig> = {
     bloom: {
       intensity: 0.5,
       threshold: 0.7,
-    },
-    particle: {
-      speed: 1.0,
-      density: 1.0,
-      size: 1.0,
-      glow: 1.0,
-    },
-    camera: {
-      autoRotateSpeed: 0.5,
-      distance: 35,
-      fov: 60,
     },
   },
   aurora: {
@@ -116,17 +93,6 @@ export const styles: Record<string, StyleConfig> = {
       intensity: 0.6,
       threshold: 0.6,
     },
-    particle: {
-      speed: 0.8,
-      density: 1.2,
-      size: 1.1,
-      glow: 1.5,
-    },
-    camera: {
-      autoRotateSpeed: 0.3,
-      distance: 38,
-      fov: 65,
-    },
   },
   stardust: {
     name: '星尘',
@@ -156,17 +122,6 @@ export const styles: Record<string, StyleConfig> = {
     bloom: {
       intensity: 0.7,
       threshold: 0.5,
-    },
-    particle: {
-      speed: 0.6,
-      density: 1.5,
-      size: 0.8,
-      glow: 2.0,
-    },
-    camera: {
-      autoRotateSpeed: 0.2,
-      distance: 40,
-      fov: 70,
     },
   },
   inferno: {
@@ -199,17 +154,6 @@ export const styles: Record<string, StyleConfig> = {
       intensity: 0.65,
       threshold: 0.55,
     },
-    particle: {
-      speed: 1.5,
-      density: 1.3,
-      size: 1.3,
-      glow: 1.8,
-    },
-    camera: {
-      autoRotateSpeed: 0.8,
-      distance: 32,
-      fov: 55,
-    },
   },
   deepsea: {
     name: '深海',
@@ -241,17 +185,6 @@ export const styles: Record<string, StyleConfig> = {
       intensity: 0.55,
       threshold: 0.65,
     },
-    particle: {
-      speed: 0.5,
-      density: 1.1,
-      size: 0.9,
-      glow: 1.4,
-    },
-    camera: {
-      autoRotateSpeed: 0.4,
-      distance: 36,
-      fov: 62,
-    },
   },
 };
 
@@ -274,59 +207,6 @@ export class StyleManager {
         this.onStyleChange(this.currentStyle);
       }
     }
-  }
-
-  transitionTo(styleName: string, duration: number = 800): void {
-    if (!styles[styleName]) return;
-
-    const targetStyle = styles[styleName];
-    const startColors = {
-      primary: this.currentStyle.colors.primary.clone(),
-      secondary: this.currentStyle.colors.secondary.clone(),
-      accent: this.currentStyle.colors.accent.clone(),
-      background: this.currentStyle.colors.background.clone(),
-    };
-
-    const startBloom = { ...this.currentStyle.bloom };
-
-    new TWEEN.Tween({ t: 0 })
-      .to({ t: 1 }, duration)
-      .easing(TWEEN.Easing.Cubic.InOut)
-      .onUpdate((obj: any) => {
-        const t = obj.t;
-
-        const primary = startColors.primary.clone().lerp(targetStyle.colors.primary, t);
-        const secondary = startColors.secondary.clone().lerp(targetStyle.colors.secondary, t);
-        const accent = startColors.accent.clone().lerp(targetStyle.colors.accent, t);
-        const background = startColors.background.clone().lerp(targetStyle.colors.background, t);
-
-        // 插值光晕参数
-        const bloom = {
-          intensity: startBloom.intensity + (targetStyle.bloom.intensity - startBloom.intensity) * t,
-          threshold: startBloom.threshold + (targetStyle.bloom.threshold - startBloom.threshold) * t,
-        };
-
-        // 创建临时风格配置（使用目标颜色的插值结果）
-        const tempStyle: StyleConfig = {
-          ...targetStyle,
-          colors: {
-            primary: primary,
-            secondary: secondary,
-            accent: accent,
-            background: background,
-            particles: targetStyle.colors.particles, // 粒子颜色直接使用目标值
-          },
-          bloom,
-        };
-
-        if (this.onStyleChange) {
-          this.onStyleChange(tempStyle);
-        }
-      })
-      .onComplete(() => {
-        this.currentStyle = targetStyle;
-      })
-      .start();
   }
 
   setOnStyleChange(callback: (style: StyleConfig) => void): void {
