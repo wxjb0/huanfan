@@ -8,6 +8,8 @@ export class InputManager {
 
   // 鼠标状态
   private isMouseDown: boolean = false;
+  private mouseDownX: number = 0;
+  private mouseDownY: number = 0;
   private lastMouseX: number = 0;
   private lastMouseY: number = 0;
 
@@ -27,6 +29,16 @@ export class InputManager {
   // 鼠标交互开关（默认关闭）
   private mouseInteractionEnabled: boolean = false;
 
+  // 保存绑定的事件处理器引用，用于 dispose 时正确移除
+  private boundMouseDown: (e: MouseEvent) => void;
+  private boundMouseMove: (e: MouseEvent) => void;
+  private boundMouseUp: (e: MouseEvent) => void;
+  private boundWheel: (e: WheelEvent) => void;
+  private boundTouchStart: (e: TouchEvent) => void;
+  private boundTouchMove: (e: TouchEvent) => void;
+  private boundTouchEnd: (e: TouchEvent) => void;
+  private boundKeyDown: (e: KeyboardEvent) => void;
+
   constructor(
     canvas: HTMLCanvasElement,
     camera: THREE.PerspectiveCamera,
@@ -36,28 +48,40 @@ export class InputManager {
     this.camera = camera;
     this.particleMesh = particleMesh;
 
+    // 预绑定事件处理器，确保 add/remove 使用同一引用
+    this.boundMouseDown = this.onMouseDown.bind(this);
+    this.boundMouseMove = this.onMouseMove.bind(this);
+    this.boundMouseUp = this.onMouseUp.bind(this);
+    this.boundWheel = this.onWheel.bind(this);
+    this.boundTouchStart = this.onTouchStart.bind(this);
+    this.boundTouchMove = this.onTouchMove.bind(this);
+    this.boundTouchEnd = this.onTouchEnd.bind(this);
+    this.boundKeyDown = this.onKeyDown.bind(this);
+
     this.initEventListeners();
   }
 
   private initEventListeners(): void {
     // 鼠标事件
-    this.canvas.addEventListener('mousedown', this.onMouseDown.bind(this));
-    this.canvas.addEventListener('mousemove', this.onMouseMove.bind(this));
-    this.canvas.addEventListener('mouseup', this.onMouseUp.bind(this));
-    this.canvas.addEventListener('wheel', this.onWheel.bind(this));
+    this.canvas.addEventListener('mousedown', this.boundMouseDown);
+    this.canvas.addEventListener('mousemove', this.boundMouseMove);
+    this.canvas.addEventListener('mouseup', this.boundMouseUp);
+    this.canvas.addEventListener('wheel', this.boundWheel);
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     // 触摸事件
-    this.canvas.addEventListener('touchstart', this.onTouchStart.bind(this));
-    this.canvas.addEventListener('touchmove', this.onTouchMove.bind(this));
-    this.canvas.addEventListener('touchend', this.onTouchEnd.bind(this));
+    this.canvas.addEventListener('touchstart', this.boundTouchStart);
+    this.canvas.addEventListener('touchmove', this.boundTouchMove);
+    this.canvas.addEventListener('touchend', this.boundTouchEnd);
 
     // 键盘事件
-    window.addEventListener('keydown', this.onKeyDown.bind(this));
+    window.addEventListener('keydown', this.boundKeyDown);
   }
 
   private onMouseDown(event: MouseEvent): void {
     this.isMouseDown = true;
+    this.mouseDownX = event.clientX;
+    this.mouseDownY = event.clientY;
     this.lastMouseX = event.clientX;
     this.lastMouseY = event.clientY;
   }
@@ -95,8 +119,8 @@ export class InputManager {
   private onMouseUp(event: MouseEvent): void {
     this.isMouseDown = false;
 
-    // 点击交互 (仅在启用时)
-    if (this.mouseInteractionEnabled && Math.abs(event.clientX - this.lastMouseX) < 5 && Math.abs(event.clientY - this.lastMouseY) < 5) {
+    // 点击交互 (仅在启用时) — 用 mouseDown 位置判断是否为点击
+    if (this.mouseInteractionEnabled && Math.abs(event.clientX - this.mouseDownX) < 5 && Math.abs(event.clientY - this.mouseDownY) < 5) {
       const mouse = new THREE.Vector2(
         (event.clientX / window.innerWidth) * 2 - 1,
         -(event.clientY / window.innerHeight) * 2 + 1
@@ -277,13 +301,14 @@ export class InputManager {
   }
 
   dispose(): void {
-    // 移除事件监听器
-    this.canvas.removeEventListener('mousedown', this.onMouseDown.bind(this));
-    this.canvas.removeEventListener('mousemove', this.onMouseMove.bind(this));
-    this.canvas.removeEventListener('mouseup', this.onMouseUp.bind(this));
-    this.canvas.removeEventListener('wheel', this.onWheel.bind(this));
-    this.canvas.removeEventListener('touchstart', this.onTouchStart.bind(this));
-    this.canvas.removeEventListener('touchmove', this.onTouchMove.bind(this));
-    this.canvas.removeEventListener('touchend', this.onTouchEnd.bind(this));
+    // 移除事件监听器 — 使用预绑定的引用，确保能正确匹配
+    this.canvas.removeEventListener('mousedown', this.boundMouseDown);
+    this.canvas.removeEventListener('mousemove', this.boundMouseMove);
+    this.canvas.removeEventListener('mouseup', this.boundMouseUp);
+    this.canvas.removeEventListener('wheel', this.boundWheel);
+    this.canvas.removeEventListener('touchstart', this.boundTouchStart);
+    this.canvas.removeEventListener('touchmove', this.boundTouchMove);
+    this.canvas.removeEventListener('touchend', this.boundTouchEnd);
+    window.removeEventListener('keydown', this.boundKeyDown);
   }
 }

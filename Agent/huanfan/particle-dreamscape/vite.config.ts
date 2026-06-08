@@ -7,12 +7,11 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'assets',
     sourcemap: false,
-    minify: 'terser',
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
-          tween: ['@tweenjs/tween.js'],
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three';
+          if (id.includes('node_modules/@tweenjs')) return 'tween';
         },
       },
     },

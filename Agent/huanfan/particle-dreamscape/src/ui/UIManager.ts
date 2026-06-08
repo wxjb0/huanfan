@@ -224,9 +224,6 @@ export class UIManager {
       case 'btnDynamic':
         this.toggleDynamic();
         break;
-      case 'btnAudio':
-        this.toggleAudio();
-        break;
       case 'btnMouseToggle':
         this.toggleMouseInteraction();
         break;
@@ -289,9 +286,8 @@ export class UIManager {
 
     const styles = [
       { id: 'original', name: '幻方', description: '原始的橙红恒星，经典恒星效果', icon: '🔶', color: 'linear-gradient(135deg, #ffaa44, #ff8833, #ff6622)' },
-      { id: 'classic', name: '经典', description: '温暖的金色粒子，优雅的旋转', icon: '🌟', color: 'linear-gradient(135deg, #ffa500, #ffcc00)' },
-      { id: 'aurora', name: '极光', description: '北极光般的流动色彩', icon: '🌌', color: 'linear-gradient(135deg, #00ff88, #0088ff, #8800ff)' },
-      { id: 'stardust', name: '星尘', description: '银河系般的银白色粒子', icon: '✨', color: 'linear-gradient(135deg, #ffffff, #ccddff, #aabbff)' },
+      { id: 'aurora', name: '极光', description: '北极光般的流动色彩', icon: '🌌', color: 'linear-gradient(135deg, #33cc77, #3399dd, #66bb33)' },
+      { id: 'stardust', name: '星尘', description: '梦幻般的银河光晕', icon: '✨', color: 'linear-gradient(135deg, #ddeeff, #ccddff, #bbbccc)' },
       { id: 'inferno', name: '火焰', description: '炽热的火焰粒子效果', icon: '🔥', color: 'linear-gradient(135deg, #ff3300, #ff6600, #ffcc00)' },
       { id: 'deepsea', name: '深海', description: '深海般的神秘蓝色效果', icon: '🌊', color: 'linear-gradient(135deg, #0066cc, #0099ff, #00ccff)' },
     ];
@@ -379,22 +375,6 @@ export class UIManager {
     }
 
     window.dispatchEvent(new CustomEvent('togglePause'));
-  }
-
-  private toggleAudio(): void {
-    const btn = document.getElementById('btnAudio');
-    btn?.classList.toggle('active');
-    const isActive = btn?.classList.contains('active');
-
-    if (isActive) {
-      btn!.style.background = 'rgba(100, 200, 255, 0.3)';
-      btn!.style.border = '1px solid rgba(100, 200, 255, 0.5)';
-      this.toast.show({ type: 'success', message: '音频响应已开启' });
-    } else {
-      btn!.style.background = 'rgba(255, 255, 255, 0.1)';
-      btn!.style.border = '1px solid rgba(255, 255, 255, 0.2)';
-      this.toast.show({ type: 'info', message: '音频响应已关闭' });
-    }
   }
 
   private toggleMouseInteraction(): void {
@@ -618,7 +598,7 @@ export class UIManager {
           <li>Space: 暂停/播放</li>
           <li>R: 重置相机</li>
           <li>F: 全屏切换</li>
-          <li>1-6: 切换风格</li>
+          <li>1-5: 切换风格</li>
         </ul>
       </div>
 

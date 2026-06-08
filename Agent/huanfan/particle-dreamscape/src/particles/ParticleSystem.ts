@@ -21,6 +21,12 @@ export class ParticleSystem {
   private _posResult = new THREE.Vector3();
   private _blending: THREE.Blending;
 
+  // 性能优化：缓存频繁访问的属性引用
+  private _positionAttr!: THREE.BufferAttribute;
+  private _colorAttr!: THREE.BufferAttribute;
+  private _sizeAttr!: THREE.BufferAttribute;
+  private _ageRatioAttr!: THREE.BufferAttribute;
+
   constructor(config: ParticleConfig, blending: THREE.Blending = THREE.NormalBlending) {
     this.config = config;
     this._blending = blending;
@@ -28,6 +34,12 @@ export class ParticleSystem {
     this.initGeometry();
     this.initMaterial();
     this.initMesh();
+
+    // 缓存属性引用，避免每帧 getAttribute 调用
+    this._positionAttr = this.geometry.getAttribute('position') as THREE.BufferAttribute;
+    this._colorAttr = this.geometry.getAttribute('color') as THREE.BufferAttribute;
+    this._sizeAttr = this.geometry.getAttribute('size') as THREE.BufferAttribute;
+    this._ageRatioAttr = this.geometry.getAttribute('ageRatio') as THREE.BufferAttribute;
 
     // 初始化默认颜色方案
     if (this.config.emitterType === 'ring') {
@@ -49,6 +61,7 @@ export class ParticleSystem {
       sizes: new Float32Array(count),
       lifetimes: new Float32Array(count),
       ages: new Float32Array(count),
+      ageRatios: new Float32Array(count),
       targetPositions: new Float32Array(count * 3),
     };
   }
@@ -60,10 +73,10 @@ export class ParticleSystem {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.data.positions, 3));
     this.geometry.setAttribute('color', new THREE.BufferAttribute(this.data.colors, 4));
     this.geometry.setAttribute('size', new THREE.BufferAttribute(this.data.sizes, 1));
+    this.geometry.setAttribute('ageRatio', new THREE.BufferAttribute(this.data.ageRatios, 1));
   }
 
   private initMaterial(): void {
-    // 创建粒子纹理
     this.texture = this.createParticleTexture();
 
     this.material = new THREE.ShaderMaterial({
@@ -84,68 +97,91 @@ export class ParticleSystem {
     this.mesh = new THREE.Points(this.geometry, this.material);
   }
 
+  /**
+   * 粒子纹理 — 柔和的光晕，中心实心向外渐隐
+   */
   private createParticleTexture(): THREE.Texture {
+    const size = 128;
     const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-
+    canvas.width = size;
+    canvas.height = size;
     const ctx = canvas.getContext('2d')!;
 
-    // 更紧的渐变 - 更锐利的粒子边缘
-    const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 28);
+    const center = size / 2;
+    const gradient = ctx.createRadialGradient(center, center, 0, center, center, center);
+    // 更柔和的渐变：中心实心，平滑过渡到透明
     gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    gradient.addColorStop(0.4, 'rgba(255, 255, 255, 0.9)');
-    gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.4)');
-    gradient.addColorStop(0.9, 'rgba(255, 255, 255, 0.1)');
+    gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.95)');
+    gradient.addColorStop(0.4, 'rgba(255, 255, 255, 0.7)');
+    gradient.addColorStop(0.6, 'rgba(255, 255, 255, 0.35)');
+    gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.1)');
     gradient.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
 
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 64, 64);
-
-    // 添加噪点 - 沙粒质感
-    const imageData = ctx.getImageData(0, 0, 64, 64);
-    for (let i = 0; i < imageData.data.length; i += 4) {
-      const noise = (Math.random() - 0.5) * 15;
-      imageData.data[i] = Math.min(255, Math.max(0, imageData.data[i] + noise));
-      imageData.data[i + 1] = Math.min(255, Math.max(0, imageData.data[i + 1] + noise));
-      imageData.data[i + 2] = Math.min(255, Math.max(0, imageData.data[i + 2] + noise));
-    }
-    ctx.putImageData(imageData, 0, 0);
+    ctx.fillRect(0, 0, size, size);
 
     const texture = new THREE.CanvasTexture(canvas);
+    texture.needsUpdate = true;
     return texture;
   }
 
+  /**
+   * 粒子顶点着色器 — 传递 ageRatio
+   */
   private getVertexShader(): string {
     return `
       attribute float size;
       attribute vec4 color;
+      attribute float ageRatio;
 
       uniform float uTime;
       uniform float uPixelRatio;
 
       varying vec4 vColor;
+      varying float vAgeRatio;
 
       void main() {
         vColor = color;
+        vAgeRatio = ageRatio;
 
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = size * uPixelRatio * (100.0 / -mvPosition.z);
+        float distanceFactor = 100.0 / -mvPosition.z;
+        gl_PointSize = size * uPixelRatio * distanceFactor;
         gl_Position = projectionMatrix * mvPosition;
       }
     `;
   }
 
+  /**
+   * 粒子片段着色器 — 柔和辉光
+   */
   private getFragmentShader(): string {
     return `
       uniform sampler2D uTexture;
+      uniform float uTime;
 
       varying vec4 vColor;
+      varying float vAgeRatio;
 
       void main() {
         vec4 texColor = texture2D(uTexture, gl_PointCoord);
-        float brightness = 1.0;
-        gl_FragColor = vec4(vColor.rgb * brightness, texColor.a * vColor.a);
+
+        // 从纹理中心向外的额外柔和辉光
+        float dist = length(gl_PointCoord - vec2(0.5));
+        float innerGlow = 1.0 - smoothstep(0.0, 0.4, dist);
+
+        // 生命淡入淡出
+        float alphaFade = 1.0;
+        if (vAgeRatio < 0.1) {
+          alphaFade = vAgeRatio / 0.1;
+        } else if (vAgeRatio > 0.85) {
+          alphaFade = (1.0 - vAgeRatio) / 0.15;
+        }
+
+        // 最终颜色
+        float finalAlpha = texColor.a * vColor.a * alphaFade;
+        vec3 finalColor = vColor.rgb * (texColor.rgb + innerGlow * 0.3);
+        gl_FragColor = vec4(finalColor, finalAlpha);
       }
     `;
   }
@@ -161,7 +197,7 @@ export class ParticleSystem {
     const i3 = index * 3;
     const i4 = index * 4;
 
-    // 根据发射器类型生成位置 (直接写入数组，避免分配 Vector3)
+    // 根据发射器类型生成位置
     switch (this.config.emitterType) {
       case 'sphere':
         this.generateSpherePositionTo(i3);
@@ -193,26 +229,34 @@ export class ParticleSystem {
     this.data.velocities[i3 + 1] = 0;
     this.data.velocities[i3 + 2] = 0;
 
-    // 设置颜色 - 使用当前颜色方案（颜色缓冲区步长为4: RGBA）
+    // 设置颜色
     if (this.currentColors.length > 0) {
       const color = this.currentColors[Math.floor(Math.random() * this.currentColors.length)];
       this.data.colors[i4] = color.r;
       this.data.colors[i4 + 1] = color.g;
       this.data.colors[i4 + 2] = color.b;
     } else {
-      // Fallback: 金色
       this.data.colors[i4] = 1.0;
       this.data.colors[i4 + 1] = 0.65;
       this.data.colors[i4 + 2] = 0.0;
     }
     this.data.colors[i4 + 3] = 1.0;
 
-    // 设置大小
-    this.data.sizes[index] = 0.4 + Math.random() * 0.8; // range [0.4, 1.2]
+    // 根据到中心的距离调整大小
+    const distanceFromCenter = Math.sqrt(
+      this.data.positions[i3] * this.data.positions[i3] +
+      this.data.positions[i3 + 1] * this.data.positions[i3 + 1] +
+      this.data.positions[i3 + 2] * this.data.positions[i3 + 2]
+    );
+    const maxRadius = this.config.emitterType === 'ring' ? this.config.ringRadius : this.config.sphereRadius;
+    const sizeFactor = 1.0 - (distanceFromCenter / (maxRadius * 2));
+    // 增大粒子尺寸，使其更明显
+    this.data.sizes[index] = (0.5 + Math.random() * 0.8) * (0.6 + sizeFactor * 0.4);
 
     // 设置生命周期
     this.data.lifetimes[index] = 5 + Math.random() * 10;
     this.data.ages[index] = initial ? Math.random() * this.data.lifetimes[index] : 0;
+    this.data.ageRatios[index] = this.data.ages[index] / this.data.lifetimes[index];
   }
 
   private generateSpherePositionTo(offset: number): void {
@@ -231,13 +275,12 @@ export class ParticleSystem {
     const ringAngle = this.config.ringAngle;
 
     const angle = Math.random() * Math.PI * 2;
-    const radiusOffset = (Math.random() - 0.5) * ringWidth;
+    const radiusOffset = (Math.random() * Math.random() - 0.5) * ringWidth;
 
     const x = (ringRadius + radiusOffset) * Math.cos(angle);
     const y = (Math.random() - 0.5) * ringWidth * 0.3;
     const z = (ringRadius + radiusOffset) * Math.sin(angle);
 
-    // 应用环角度旋转
     this.data.positions[offset] = x;
     this.data.positions[offset + 1] = y * Math.cos(ringAngle) - z * Math.sin(ringAngle);
     this.data.positions[offset + 2] = y * Math.sin(ringAngle) + z * Math.cos(ringAngle);
@@ -249,101 +292,95 @@ export class ParticleSystem {
     this.data.positions[offset + 2] = (Math.random() - 0.5) * 10;
   }
 
-  // 计算交互力 - 写入 out 参数，避免分配
-  private calculateInteractionForce(
-    particleIndex: number,
-    interactionPos: THREE.Vector3,
-    forceMagnitude: number,
-    forceType: 'attract' | 'repel' | 'flow',
-    out: THREE.Vector3
-  ): void {
-    const i3 = particleIndex * 3;
-
-    // 直接计算距离，避免分配 Vector3
-    const dx = this.data.positions[i3] - interactionPos.x;
-    const dy = this.data.positions[i3 + 1] - interactionPos.y;
-    const dz = this.data.positions[i3 + 2] - interactionPos.z;
-    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const radius = this.config.interactionRadius;
-
-    if (distance > radius || distance < 0.01) {
-      out.set(0, 0, 0);
-      return;
-    }
-
-    const force = (1 - distance / radius) * forceMagnitude;
-    const invDist = 1 / distance;
-
-    if (forceType === 'attract') {
-      out.set(-dx * invDist * force, -dy * invDist * force, -dz * invDist * force);
-    } else if (forceType === 'repel') {
-      out.set(dx * invDist * force, dy * invDist * force, dz * invDist * force);
-    } else {
-      // flow - 垂直于连线方向
-      out.set(-dz * invDist * force, 0, dx * invDist * force);
-    }
-  }
-
-  // 计算返回力 - 写入 out 参数，避免分配
-  private calculateReturnForce(particleIndex: number, out: THREE.Vector3): void {
-    const i3 = particleIndex * 3;
-    out.set(
-      this.data.targetPositions[i3] - this.data.positions[i3],
-      this.data.targetPositions[i3 + 1] - this.data.positions[i3 + 1],
-      this.data.targetPositions[i3 + 2] - this.data.positions[i3 + 2]
-    );
-  }
-
+  /**
+   * 性能优化：直接数组操作，内联计算，减少方法调用
+   */
   update(deltaTime: number, interaction: InteractionData): void {
     const count = this.config.count;
     const interactionPos = interaction.position;
     const gravity = this.config.gravity;
     const friction = this.config.friction;
     const returnSpeed = this.config.returnSpeed;
+    const intRadius = this.config.interactionRadius;
+    const intForce = interaction.force;
+    const intType = interaction.type;
+
+    // 直接操作底层数组，避免 BufferAttribute 方法调用开销
+    const pos = this.data.positions;
+    const vel = this.data.velocities;
+    const acc = this.data.accelerations;
+    const tgt = this.data.targetPositions;
+    const ages = this.data.ages;
+    const lifetimes = this.data.lifetimes;
+    const ageRatios = this.data.ageRatios;
+    const sizes = this.data.sizes;
+
+    // 交互力计算预设值
+    const hasInteraction = interactionPos !== null;
+    const ix = hasInteraction ? interactionPos!.x : 0;
+    const iy = hasInteraction ? interactionPos!.y : 0;
+    const iz = hasInteraction ? interactionPos!.z : 0;
 
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
 
-      // 计算交互力 (写入 _scratchVec3A)
-      if (interactionPos) {
-        this.calculateInteractionForce(
-          i, interactionPos, interaction.force, interaction.type,
-          this._scratchVec3A
-        );
+      // --- 交互力（内联，避免方法调用） ---
+      if (hasInteraction) {
+        const dx = pos[i3] - ix;
+        const dy = pos[i3 + 1] - iy;
+        const dz = pos[i3 + 2] - iz;
+        const distSq = dx * dx + dy * dy + dz * dz;
+
+        if (distSq < intRadius * intRadius && distSq > 0.0001) {
+          const distance = Math.sqrt(distSq);
+          const force = (1 - distance / intRadius) * intForce;
+          const invDist = 1 / distance;
+
+          if (intType === 'attract') {
+            acc[i3] = -dx * invDist * force;
+            acc[i3 + 1] = -dy * invDist * force;
+            acc[i3 + 2] = -dz * invDist * force;
+          } else if (intType === 'repel') {
+            acc[i3] = dx * invDist * force;
+            acc[i3 + 1] = dy * invDist * force;
+            acc[i3 + 2] = dz * invDist * force;
+          } else {
+            acc[i3] = -dz * invDist * force;
+            acc[i3 + 1] = 0;
+            acc[i3 + 2] = dx * invDist * force;
+          }
+        } else {
+          acc[i3] = 0;
+          acc[i3 + 1] = gravity;
+          acc[i3 + 2] = 0;
+        }
       } else {
-        this._scratchVec3A.set(0, 0, 0);
+        acc[i3] = 0;
+        acc[i3 + 1] = gravity;
+        acc[i3 + 2] = 0;
       }
 
-      // 更新加速度
-      this.data.accelerations[i3] = this._scratchVec3A.x;
-      this.data.accelerations[i3 + 1] = this._scratchVec3A.y + gravity;
-      this.data.accelerations[i3 + 2] = this._scratchVec3A.z;
+      // --- 速度更新（内联摩擦力 + 返回力） ---
+      const retX = tgt[i3] - pos[i3];
+      const retY = tgt[i3 + 1] - pos[i3 + 1];
+      const retZ = tgt[i3 + 2] - pos[i3 + 2];
 
-      // 更新速度 (应用摩擦力)
-      this.data.velocities[i3] =
-        (this.data.velocities[i3] + this.data.accelerations[i3] * deltaTime) * friction;
-      this.data.velocities[i3 + 1] =
-        (this.data.velocities[i3 + 1] + this.data.accelerations[i3 + 1] * deltaTime) * friction;
-      this.data.velocities[i3 + 2] =
-        (this.data.velocities[i3 + 2] + this.data.accelerations[i3 + 2] * deltaTime) * friction;
+      vel[i3] = (vel[i3] + acc[i3] * deltaTime + retX * returnSpeed) * friction;
+      vel[i3 + 1] = (vel[i3 + 1] + acc[i3 + 1] * deltaTime + retY * returnSpeed) * friction;
+      vel[i3 + 2] = (vel[i3 + 2] + acc[i3 + 2] * deltaTime + retZ * returnSpeed) * friction;
 
-      // 计算返回力 (写入 _scratchVec3B)
-      this.calculateReturnForce(i, this._scratchVec3B);
-      this.data.velocities[i3] += this._scratchVec3B.x * returnSpeed;
-      this.data.velocities[i3 + 1] += this._scratchVec3B.y * returnSpeed;
-      this.data.velocities[i3 + 2] += this._scratchVec3B.z * returnSpeed;
+      // --- 位置更新 ---
+      pos[i3] += vel[i3] * deltaTime;
+      pos[i3 + 1] += vel[i3 + 1] * deltaTime;
+      pos[i3 + 2] += vel[i3 + 2] * deltaTime;
 
-      // 更新位置
-      this.data.positions[i3] += this.data.velocities[i3] * deltaTime;
-      this.data.positions[i3 + 1] += this.data.velocities[i3 + 1] * deltaTime;
-      this.data.positions[i3 + 2] += this.data.velocities[i3 + 2] * deltaTime;
-
-      // 更新年龄
-      this.data.ages[i] += deltaTime;
-
-      // 重置生命周期结束的粒子
-      if (this.data.ages[i] >= this.data.lifetimes[i]) {
+      // --- 年龄更新 ---
+      ages[i] += deltaTime;
+      const lifetime = lifetimes[i];
+      if (ages[i] >= lifetime) {
         this.resetParticle(i);
+      } else {
+        ageRatios[i] = ages[i] / lifetime;
       }
     }
 
@@ -352,21 +389,13 @@ export class ParticleSystem {
   }
 
   private updateGPUBuffers(): void {
-    const positionAttr = this.geometry.getAttribute('position') as THREE.BufferAttribute;
-    positionAttr.array = this.data.positions;
-    positionAttr.needsUpdate = true;
-
-    const colorAttr = this.geometry.getAttribute('color') as THREE.BufferAttribute;
-    colorAttr.array = this.data.colors;
-    colorAttr.needsUpdate = true;
-
-    const sizeAttr = this.geometry.getAttribute('size') as THREE.BufferAttribute;
-    sizeAttr.array = this.data.sizes;
-    sizeAttr.needsUpdate = true;
+    this._positionAttr.needsUpdate = true;
+    this._colorAttr.needsUpdate = true;
+    this._sizeAttr.needsUpdate = true;
+    this._ageRatioAttr.needsUpdate = true;
   }
 
   setColors(sphereColors: THREE.Color[]): void {
-    // 保存当前颜色方案，用于粒子重生
     this.currentColors = sphereColors;
 
     for (let i = 0; i < this.config.count; i++) {
@@ -379,16 +408,13 @@ export class ParticleSystem {
       this.data.colors[i4 + 3] = 1.0;
     }
 
-    // 立即通知 GPU 颜色已更新
-    const colorAttr = this.geometry.getAttribute('color') as THREE.BufferAttribute;
-    colorAttr.needsUpdate = true;
+    this._colorAttr.needsUpdate = true;
   }
 
   setVisible(visible: boolean): void {
     this.mesh.visible = visible;
   }
 
-  // 使用共享的 _posResult 避免分配
   getPositionAt(index: number): THREE.Vector3 {
     const i3 = index * 3;
     return this._posResult.set(

@@ -7,121 +7,92 @@ export const styles: Record<string, StyleConfig> = {
     name: '幻方',
     description: '原始的橙红恒星，经典恒星效果',
     colors: {
-      primary: new THREE.Color(0xffaa44),
-      secondary: new THREE.Color(0xff8833),
-      accent: new THREE.Color(0xffcc66),
+      primary: new THREE.Color(0xffd700),  // 金色
+      secondary: new THREE.Color(0xffa500), // 橙色
+      accent: new THREE.Color(0xffb347),   // 浅橙色
       background: new THREE.Color(0x000000),
       particles: {
         sphere: [
-          new THREE.Color(0xffaa44),
-          new THREE.Color(0xff8833),
-          new THREE.Color(0xff6622),
-          new THREE.Color(0xffcc66),
+          new THREE.Color(0xffd700),  // 金色
+          new THREE.Color(0xffa500),  // 橙色
+          new THREE.Color(0xff8c00),  // 深橙
+          new THREE.Color(0xffb347),  // 浅橙
         ],
         ring: [
-          new THREE.Color(0xdddddd),
-          new THREE.Color(0xcccccc),
-          new THREE.Color(0xbbbbdd),
+          new THREE.Color(0xffffff),  // 白色
+          new THREE.Color(0xe8f4fd),  // 浅蓝
+          new THREE.Color(0xd4e6f1),  // 淡蓝
         ],
         background: [
-          new THREE.Color(0xffffff),
-          new THREE.Color(0xaabbcc),
-        ],
-      },
-    },
-    bloom: {
-      intensity: 0.5,
-      threshold: 0.7,
-    },
-  },
-  classic: {
-    name: '经典',
-    description: '温暖的金色粒子，优雅的旋转',
-    colors: {
-      primary: new THREE.Color(0xffa500),
-      secondary: new THREE.Color(0xff6600),
-      accent: new THREE.Color(0xffcc00),
-      background: new THREE.Color(0x000000),
-      particles: {
-        sphere: [
-          new THREE.Color(0xffa500),
-          new THREE.Color(0xff8800),
-          new THREE.Color(0xffcc00),
-        ],
-        ring: [
-          new THREE.Color(0xffffff),
-          new THREE.Color(0xeeeeff),
-        ],
-        background: [
-          new THREE.Color(0xffffff),
-          new THREE.Color(0xccccdd),
-        ],
-      },
-    },
-    bloom: {
-      intensity: 0.5,
-      threshold: 0.7,
-    },
-  },
-  aurora: {
-    name: '极光',
-    description: '北极光般的翡翠绿与电光蓝',
-    colors: {
-      primary: new THREE.Color(0x00ff88),
-      secondary: new THREE.Color(0x00ccff),
-      accent: new THREE.Color(0x88ff00),
-      background: new THREE.Color(0x001a00),
-      particles: {
-        sphere: [
-          new THREE.Color(0x00ff66),
-          new THREE.Color(0x00ffcc),
-          new THREE.Color(0x00ccff),
-          new THREE.Color(0x66ff00),
-        ],
-        ring: [
-          new THREE.Color(0x00ffaa),
-          new THREE.Color(0x00ffdd),
-        ],
-        background: [
-          new THREE.Color(0x00ff88),
-          new THREE.Color(0x00ccaa),
-          new THREE.Color(0x00ffcc),
+          new THREE.Color(0xffffff),  // 白色
+          new THREE.Color(0xe8f4fd),  // 浅蓝
         ],
       },
     },
     bloom: {
       intensity: 0.6,
-      threshold: 0.6,
+      threshold: 0.65,
     },
   },
-  stardust: {
-    name: '星尘',
-    description: '纯白星尘，梦幻般的银河光晕',
+  aurora: {
+    name: '极光',
+    description: '北极光般的翡翠绿与冰蓝',
     colors: {
-      primary: new THREE.Color(0xffffff),
-      secondary: new THREE.Color(0xddddff),
-      accent: new THREE.Color(0xccccff),
-      background: new THREE.Color(0x050510),
+      primary: new THREE.Color(0x33cc77),
+      secondary: new THREE.Color(0x3399dd),
+      accent: new THREE.Color(0x66bb33),
+      background: new THREE.Color(0x001a00),
       particles: {
         sphere: [
-          new THREE.Color(0xffffff),
-          new THREE.Color(0xeeeeff),
-          new THREE.Color(0xddddff),
+          new THREE.Color(0x33cc66),
+          new THREE.Color(0x33ccaa),
+          new THREE.Color(0x3399cc),
+          new THREE.Color(0x55aa33),
         ],
         ring: [
-          new THREE.Color(0xffffff),
-          new THREE.Color(0xffffff),
+          new THREE.Color(0x33aa88),
+          new THREE.Color(0x33bbaa),
         ],
         background: [
-          new THREE.Color(0xffffff),
-          new THREE.Color(0xeeeeff),
-          new THREE.Color(0xddddff),
+          new THREE.Color(0x339977),
+          new THREE.Color(0x338877),
+          new THREE.Color(0x33aa88),
         ],
       },
     },
     bloom: {
-      intensity: 0.7,
-      threshold: 0.5,
+      intensity: 0.4,
+      threshold: 0.65,
+    },
+  },
+  stardust: {
+    name: '星尘',
+    description: '柔和的银白星尘，梦幻般的银河光晕',
+    colors: {
+      primary: new THREE.Color(0xddeeff),
+      secondary: new THREE.Color(0xccddff),
+      accent: new THREE.Color(0xbbccff),
+      background: new THREE.Color(0x050510),
+      particles: {
+        sphere: [
+          new THREE.Color(0xe8e8f0),
+          new THREE.Color(0xddddff),
+          new THREE.Color(0xccccdd),
+        ],
+        ring: [
+          new THREE.Color(0xccccdd),
+          new THREE.Color(0xbbbbcc),
+        ],
+        background: [
+          new THREE.Color(0xddeeff),
+          new THREE.Color(0xccccdd),
+          new THREE.Color(0xbbbbcc),
+        ],
+      },
+    },
+    bloom: {
+      intensity: 0.35,
+      threshold: 0.65,
     },
   },
   inferno: {

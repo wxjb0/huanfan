@@ -9,6 +9,7 @@ export interface ParticleData {
   sizes: Float32Array;
   lifetimes: Float32Array;
   ages: Float32Array;
+  ageRatios: Float32Array;  // age/lifetime，用于着色器淡入淡出
   targetPositions: Float32Array;
 }
 
@@ -22,7 +23,6 @@ export interface ParticleConfig {
   ringAngle: number;
   gravity: number;
   friction: number;
-  returnForce: number;
   returnSpeed: number;
   interactionRadius: number;
   interactionForce: number;
