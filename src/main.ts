@@ -6,6 +6,17 @@ import { HandTracker, HandTrackingResult } from './interaction/HandTracker';
 import { ThemeManager } from './utils/ThemeManager';
 import { UIManager } from './ui/UIManager';
 import { ParticleConfig, InteractionData, AppState } from './types';
+import { giftConfig } from './config/GiftConfig';
+import { showGiftIntro } from './ui/GiftIntro';
+import { MeteorSystem } from './effects/MeteorSystem';
+import { showGiftWish } from './ui/GiftWish';
+import { FinaleNameSystem } from './effects/FinaleNameSystem';
+import {
+  hideFinaleCaption,
+  hideGiftHint,
+  showFinaleCaption,
+  showGiftHint,
+} from './ui/GiftHint';
 
 // 主应用类
 class ParticleDreamscape {
@@ -41,6 +52,21 @@ class ParticleDreamscape {
   private explosionLight!: THREE.Sprite; // 爆发光效
   private canvas!: HTMLCanvasElement;
   private sphereGlowSprite!: THREE.Sprite;
+  private meteorSystem!: MeteorSystem;
+  private finaleNameSystem!: FinaleNameSystem;
+  private interactiveMeteorReady: boolean = false;
+  private interactiveMeteorCount: number = 0;
+  private lastInteractiveMeteorAt: number = Number.NEGATIVE_INFINITY;
+  private openingMeteorTimer: number | null = null;
+  private giftMessageTimer: number | null = null;
+  private finaleTimer: number | null = null;
+  private finaleQuietTimer: number | null = null;
+  private finaleSequenceActive: boolean = false;
+  private readonly finaleGuideNdc = new THREE.Vector2(0.55, 0.18);
+  private cameraAutoRotateEnabled: boolean = true;
+  private currentCameraRotateSpeed: number = 0.5;
+  private finaleRestoreRotateSpeed: number = 0.5;
+  private cameraSpeedAnimationFrame: number | null = null;
 
   constructor() {
     // 获取 canvas
@@ -56,10 +82,18 @@ class ParticleDreamscape {
     this.themeManager = new ThemeManager();
 
     // 初始化 UI 管理器
-    this.uiManager = new UIManager(this.themeManager);
+    const controlsParam = giftConfig.giftMode.controlsQueryParam;
+    const showControls = !giftConfig.giftMode.enabled
+      || new URLSearchParams(window.location.search).get(controlsParam) === '1';
+    this.uiManager = new UIManager(this.themeManager, showControls);
 
     // 初始化粒子系统
     this.initParticleSystem();
+    this.meteorSystem = new MeteorSystem(this.engine.scene.scene, this.engine.camera.camera);
+    this.finaleNameSystem = new FinaleNameSystem(
+      this.engine.scene.scene,
+      this.engine.camera.camera
+    );
 
     // 初始化输入管理器
     this.inputManager = new InputManager(
@@ -438,6 +472,8 @@ class ParticleDreamscape {
     this.engine.setUpdateCallback((deltaTime) => {
       // 累计时间
       this.elapsedTime += deltaTime;
+      this.meteorSystem.update(deltaTime);
+      this.finaleNameSystem.update(deltaTime);
 
       // 手势追踪时平滑过渡相机参数
       if (this.handTrackingEnabled) {
@@ -542,15 +578,137 @@ class ParticleDreamscape {
 
     // 点击触发超新星爆发
     this.canvas.addEventListener('click', (e: MouseEvent) => {
+      if (this.shouldBlockFinaleInteraction()) return;
       this.triggerExplosion(e.clientX, e.clientY);
+      this.tryTriggerGiftMeteor(e.clientX, e.clientY);
     });
 
     // 触摸触发超新星爆发
     this.canvas.addEventListener('touchstart', (e: TouchEvent) => {
       if (e.touches.length === 1) {
+        if (this.shouldBlockFinaleInteraction()) return;
         this.triggerExplosion(e.touches[0].clientX, e.touches[0].clientY);
+        this.tryTriggerGiftMeteor(e.touches[0].clientX, e.touches[0].clientY);
       }
     });
+  }
+
+  private tryTriggerGiftMeteor(screenX: number, screenY: number): void {
+    const config = giftConfig.interactiveMeteor;
+    const now = performance.now();
+    if (!this.interactiveMeteorReady || !config.enabled) return;
+    if (this.interactiveMeteorCount >= config.maxTriggers || config.messages.length === 0) return;
+    if (now - this.lastInteractiveMeteorAt < config.cooldown) return;
+    hideGiftHint();
+
+    const pointerX = (screenX / window.innerWidth) * 2 - 1;
+    const pointerY = -(screenY / window.innerHeight) * 2 + 1;
+    const started = this.meteorSystem.play(config, {
+      interactive: true,
+      pointerX,
+      pointerY,
+    });
+    if (!started) return;
+
+    this.lastInteractiveMeteorAt = now;
+    const message = config.messages[this.interactiveMeteorCount % config.messages.length];
+    this.interactiveMeteorCount += 1;
+    const shouldStartFinale = giftConfig.finale.enabled
+      && this.interactiveMeteorCount >= giftConfig.finale.triggerAfter;
+    if (shouldStartFinale) {
+      this.interactiveMeteorReady = false;
+      this.finaleSequenceActive = true;
+      this.finaleGuideNdc.set(pointerX, pointerY);
+      this.canvas.style.cursor = '';
+    }
+    const destinationX = screenX > window.innerWidth / 2
+      ? window.innerWidth * 0.28
+      : window.innerWidth * 0.72;
+    const destinationY = THREE.MathUtils.clamp(
+      screenY - window.innerHeight * 0.08,
+      window.innerHeight * 0.24,
+      window.innerHeight * 0.72
+    );
+    this.giftMessageTimer = window.setTimeout(() => {
+      showGiftWish(message, destinationX, destinationY, config.messageDuration);
+      this.giftMessageTimer = null;
+    }, config.messageDelay);
+    if (shouldStartFinale) {
+      this.finaleTimer = window.setTimeout(() => {
+        this.finaleTimer = null;
+        this.beginFinaleQuietMoment();
+      }, config.messageDelay + config.messageDuration);
+    }
+  }
+
+  private beginFinaleQuietMoment(): void {
+    const config = giftConfig.finale;
+    this.finaleRestoreRotateSpeed = this.currentCameraRotateSpeed;
+    this.animateCameraRotateSpeed(
+      config.quietRotateSpeed,
+      Math.min(1200, config.delayAfterWish)
+    );
+    this.finaleQuietTimer = window.setTimeout(() => {
+      this.finaleQuietTimer = null;
+      this.startFinale();
+    }, config.delayAfterWish);
+  }
+
+  private startFinale(): void {
+    const config = giftConfig.finale;
+    hideGiftHint();
+    const started = this.finaleNameSystem.gather(
+      giftConfig.recipient,
+      config,
+      this.finaleGuideNdc,
+      {
+        onGathered: () => {
+          const signOff = giftConfig.date
+            ? `—— ${giftConfig.sender} · ${giftConfig.date}`
+            : `—— ${giftConfig.sender}`;
+          showFinaleCaption(config.title, signOff);
+        },
+      }
+    );
+    if (started) return;
+
+    this.finaleSequenceActive = false;
+    this.interactiveMeteorReady = true;
+    this.animateCameraRotateSpeed(this.finaleRestoreRotateSpeed, 900);
+    showGiftHint(config.interactionHint, config.hintDuration);
+  }
+
+  private shouldBlockFinaleInteraction(): boolean {
+    return this.finaleSequenceActive || this.finaleNameSystem.isActive();
+  }
+
+  private enableGiftInteraction(): void {
+    this.finaleSequenceActive = false;
+    this.interactiveMeteorReady = true;
+    showGiftHint(giftConfig.finale.interactionHint, giftConfig.finale.hintDuration);
+  }
+
+  private animateCameraRotateSpeed(targetSpeed: number, duration: number): void {
+    if (this.cameraSpeedAnimationFrame !== null) {
+      window.cancelAnimationFrame(this.cameraSpeedAnimationFrame);
+    }
+    const startSpeed = this.currentCameraRotateSpeed;
+    const startTime = performance.now();
+    const animate = (now: number) => {
+      const progress = Math.min((now - startTime) / Math.max(duration, 1), 1);
+      const eased = progress * progress * (3 - 2 * progress);
+      this.currentCameraRotateSpeed = THREE.MathUtils.lerp(startSpeed, targetSpeed, eased);
+      this.engine.camera.setAutoRotate(
+        this.cameraAutoRotateEnabled,
+        this.currentCameraRotateSpeed
+      );
+      if (progress < 1) {
+        this.cameraSpeedAnimationFrame = window.requestAnimationFrame(animate);
+      } else {
+        this.cameraSpeedAnimationFrame = null;
+      }
+    };
+    this.cameraSpeedAnimationFrame = window.requestAnimationFrame(animate);
   }
 
   private async toggleHandTracking(): Promise<void> {
@@ -646,10 +804,17 @@ class ParticleDreamscape {
     }
 
     if (state.autoRotate !== undefined) {
+      this.cameraAutoRotateEnabled = state.autoRotate;
       this.engine.camera.setAutoRotate(state.autoRotate);
     }
 
     if (state.autoRotateSpeed !== undefined) {
+      if (this.cameraSpeedAnimationFrame !== null) {
+        window.cancelAnimationFrame(this.cameraSpeedAnimationFrame);
+        this.cameraSpeedAnimationFrame = null;
+      }
+      this.cameraAutoRotateEnabled = true;
+      this.currentCameraRotateSpeed = state.autoRotateSpeed;
       this.engine.camera.setAutoRotate(true, state.autoRotateSpeed);
     }
 
@@ -683,15 +848,41 @@ class ParticleDreamscape {
       if (loading) {
         loading.classList.add('hidden');
       }
+      showGiftIntro(giftConfig, () => {
+        if (!giftConfig.meteor.enabled) {
+          this.enableGiftInteraction();
+          return;
+        }
+        this.openingMeteorTimer = window.setTimeout(() => {
+          this.openingMeteorTimer = null;
+          const started = this.meteorSystem.play(giftConfig.meteor, {
+            onComplete: () => {
+              this.enableGiftInteraction();
+            },
+          });
+          if (!started) this.enableGiftInteraction();
+        }, giftConfig.meteor.delay);
+      });
     }, 500);
   }
 
   dispose(): void {
+    if (this.openingMeteorTimer !== null) window.clearTimeout(this.openingMeteorTimer);
+    if (this.giftMessageTimer !== null) window.clearTimeout(this.giftMessageTimer);
+    if (this.finaleTimer !== null) window.clearTimeout(this.finaleTimer);
+    if (this.finaleQuietTimer !== null) window.clearTimeout(this.finaleQuietTimer);
+    if (this.cameraSpeedAnimationFrame !== null) {
+      window.cancelAnimationFrame(this.cameraSpeedAnimationFrame);
+    }
+    hideGiftHint();
+    hideFinaleCaption();
     this.engine.dispose();
     this.particleSystem.dispose();
     this.innerRingSystem.dispose();
     this.outerRingSystem.dispose();
     this.centerCoreSystem.dispose();
+    this.meteorSystem.dispose();
+    this.finaleNameSystem.dispose();
     this.inputManager.dispose();
     this.uiManager.dispose();
   }

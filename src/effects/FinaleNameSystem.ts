@@ -1,0 +1,457 @@
+import * as THREE from 'three';
+import type { FinaleConfig } from '../config/GiftConfig';
+
+const CANVAS_WIDTH = 900;
+const CANVAS_HEIGHT = 280;
+
+interface FinaleCallbacks {
+  onGathered?: () => void;
+  onScattered?: () => void;
+}
+
+export class FinaleNameSystem {
+  private readonly geometry = new THREE.BufferGeometry();
+  private readonly material: THREE.ShaderMaterial;
+  private readonly points: THREE.Points;
+  private readonly veilTexture: THREE.CanvasTexture;
+  private readonly veil: THREE.Sprite;
+  private readonly right = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
+  private readonly forward = new THREE.Vector3();
+  private readonly center = new THREE.Vector3();
+  private readonly color = new THREE.Color();
+  private readonly guideNdc = new THREE.Vector2(0.55, 0.18);
+
+  private positions = new Float32Array(0);
+  private starts = new Float32Array(0);
+  private targets = new Float32Array(0);
+  private scatterTargets = new Float32Array(0);
+  private seeds = new Float32Array(0);
+  private colors = new Float32Array(0);
+  private config: FinaleConfig | null = null;
+  private callbacks: FinaleCallbacks = {};
+  private elapsed = 0;
+  private state: 'idle' | 'gathering' | 'gathered' | 'scattering' = 'idle';
+  private targetMinX = 0;
+  private targetMaxX = 0;
+  private targetMinY = 0;
+  private targetMaxY = 0;
+  private swirlDirection = 1;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.PerspectiveCamera
+  ) {
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+        uOpacity: { value: 0 },
+      },
+      vertexShader: `
+        attribute float aSeed;
+        attribute vec3 aColor;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vColor = aColor;
+          float twinkle = 0.82 + 0.18 * sin(uTime * (1.5 + aSeed * 1.8) + aSeed * 31.0);
+          vAlpha = twinkle * uOpacity;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          float pointSize = (1.1 + aSeed) * uPixelRatio;
+          gl_PointSize = pointSize * (38.0 / -mvPosition.z);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          float d = length(gl_PointCoord - vec2(0.5));
+          if (d > 0.5) discard;
+          float glow = pow(max(0.0, 1.0 - d * 2.0), 1.55);
+          float core = exp(-d * d * 34.0);
+          gl_FragColor = vec4(vColor * (0.8 + core * 0.28), (glow * 0.66 + core * 0.18) * vAlpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+    });
+
+    this.points = new THREE.Points(this.geometry, this.material);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    this.points.renderOrder = 20;
+    this.veilTexture = this.createVeilTexture();
+    this.veil = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.veilTexture,
+      color: 0x000000,
+      transparent: true,
+      opacity: 0,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    }));
+    this.veil.visible = false;
+    this.veil.renderOrder = 19;
+    this.scene.add(this.veil);
+    this.scene.add(this.points);
+  }
+
+  gather(
+    name: string,
+    config: FinaleConfig,
+    guideNdc: Readonly<{ x: number; y: number }>,
+    callbacks: FinaleCallbacks = {}
+  ): boolean {
+    if (this.state !== 'idle') return false;
+    const samples = this.sampleText(name, config);
+    if (samples.length === 0) return false;
+
+    this.config = config;
+    this.callbacks = callbacks;
+    this.guideNdc.set(
+      THREE.MathUtils.clamp(guideNdc.x, -0.82, 0.82),
+      THREE.MathUtils.clamp(guideNdc.y, -0.68, 0.68)
+    );
+    this.swirlDirection = this.guideNdc.x >= 0 ? -1 : 1;
+    this.captureCameraBasis();
+    this.createParticleData(samples);
+    this.elapsed = 0;
+    this.state = 'gathering';
+    this.points.visible = true;
+    this.veil.visible = true;
+    this.material.uniforms.uOpacity.value = 0;
+    return true;
+  }
+
+  scatter(onScattered?: () => void): boolean {
+    if (this.state !== 'gathered' || !this.config) return false;
+    this.callbacks.onScattered = onScattered ?? this.callbacks.onScattered;
+    this.captureCameraBasis();
+    this.createScatterTargets();
+    this.elapsed = 0;
+    this.state = 'scattering';
+    return true;
+  }
+
+  update(deltaTime: number): void {
+    if (this.state === 'idle' || !this.config) return;
+
+    this.elapsed += deltaTime;
+    this.material.uniforms.uTime.value += deltaTime;
+    if (this.state === 'gathering') {
+      const progress = Math.min(this.elapsed / this.config.gatherDuration, 1);
+      this.updateGather(progress);
+      this.material.uniforms.uOpacity.value = THREE.MathUtils.smoothstep(progress, 0, 0.22);
+      (this.veil.material as THREE.SpriteMaterial).opacity = this.config.veilOpacity
+        * THREE.MathUtils.smoothstep(progress, 0, 0.62);
+      if (progress >= 1) {
+        this.state = 'gathered';
+        this.elapsed = 0;
+        this.callbacks.onGathered?.();
+      }
+    } else if (this.state === 'gathered') {
+      this.updateGathered();
+      (this.veil.material as THREE.SpriteMaterial).opacity = this.config.veilOpacity;
+    } else if (this.state === 'scattering') {
+      const progress = Math.min(this.elapsed / this.config.scatterDuration, 1);
+      this.updateScatter(progress);
+      this.material.uniforms.uOpacity.value = 1 - THREE.MathUtils.smoothstep(progress, 0.38, 1);
+      (this.veil.material as THREE.SpriteMaterial).opacity = this.config.veilOpacity
+        * (1 - THREE.MathUtils.smoothstep(progress, 0.12, 1));
+      if (progress >= 1) {
+        this.points.visible = false;
+        this.veil.visible = false;
+        this.state = 'idle';
+        this.config = null;
+        const complete = this.callbacks.onScattered;
+        this.callbacks = {};
+        complete?.();
+      }
+    }
+  }
+
+  isGathered(): boolean {
+    return this.state === 'gathered';
+  }
+
+  isActive(): boolean {
+    return this.state !== 'idle';
+  }
+
+  hitTest(screenX: number, screenY: number): boolean {
+    if (this.state !== 'gathered') return false;
+    this.captureCameraBasis();
+    const corners = [
+      this.projectLocalPoint(this.targetMinX, this.targetMinY),
+      this.projectLocalPoint(this.targetMaxX, this.targetMinY),
+      this.projectLocalPoint(this.targetMinX, this.targetMaxY),
+      this.projectLocalPoint(this.targetMaxX, this.targetMaxY),
+    ];
+    const xs = corners.map(point => point.x);
+    const ys = corners.map(point => point.y);
+    const padding = Math.max(18, Math.min(window.innerWidth, window.innerHeight) * 0.035);
+    return screenX >= Math.min(...xs) - padding
+      && screenX <= Math.max(...xs) + padding
+      && screenY >= Math.min(...ys) - padding
+      && screenY <= Math.max(...ys) + padding;
+  }
+
+  private sampleText(name: string, config: FinaleConfig): Array<{ x: number; y: number }> {
+    const canvas = document.createElement('canvas');
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    context.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    context.fillStyle = '#ffffff';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.font = '600 154px "Songti SC", "STSong", "Microsoft YaHei", serif';
+    context.fillText(name, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 4, CANVAS_WIDTH - 40);
+
+    const pixels = context.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT).data;
+    const samples: Array<{ x: number; y: number }> = [];
+    for (let y = 0; y < CANVAS_HEIGHT; y += config.sampleStep) {
+      for (let x = 0; x < CANVAS_WIDTH; x += config.sampleStep) {
+        if (pixels[(y * CANVAS_WIDTH + x) * 4 + 3] > 90) samples.push({ x, y });
+      }
+    }
+
+    if (samples.length <= config.maxParticles) return samples;
+    const selected: Array<{ x: number; y: number }> = [];
+    const stride = samples.length / config.maxParticles;
+    for (let i = 0; i < config.maxParticles; i++) selected.push(samples[Math.floor(i * stride)]);
+    return selected;
+  }
+
+  private captureCameraBasis(): void {
+    this.camera.getWorldDirection(this.forward);
+    this.right.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+    this.up.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+    this.center.copy(this.camera.position).addScaledVector(this.forward, 22);
+    this.veil.position.copy(this.center).addScaledVector(this.forward, 0.35);
+    const viewportHeight = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 22;
+    const viewportWidth = viewportHeight * this.camera.aspect;
+    this.veil.scale.set(
+      viewportWidth * 1.08,
+      viewportHeight * 0.94,
+      1
+    );
+  }
+
+  private createParticleData(samples: Array<{ x: number; y: number }>): void {
+    const count = samples.length;
+    this.positions = new Float32Array(count * 3);
+    this.starts = new Float32Array(count * 3);
+    this.targets = new Float32Array(count * 3);
+    this.scatterTargets = new Float32Array(count * 3);
+    this.seeds = new Float32Array(count);
+    this.colors = new Float32Array(count * 3);
+
+    const distance = 22;
+    const viewportHeight = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * distance;
+    const viewportWidth = viewportHeight * this.camera.aspect;
+    const widthRatio = this.camera.aspect < 0.8 ? 0.76 : 0.62;
+    const maxWorldWidth = viewportWidth * widthRatio;
+    const maxWorldHeight = viewportHeight * 0.28;
+    const guideX = this.guideNdc.x * viewportWidth * 0.5;
+    const guideY = this.guideNdc.y * viewportHeight * 0.5;
+    const guideAngle = Math.atan2(guideY, guideX || 0.001);
+    const sampleMinX = Math.min(...samples.map(sample => sample.x));
+    const sampleMaxX = Math.max(...samples.map(sample => sample.x));
+    const sampleMinY = Math.min(...samples.map(sample => sample.y));
+    const sampleMaxY = Math.max(...samples.map(sample => sample.y));
+    const scale = Math.min(
+      maxWorldWidth / Math.max(1, sampleMaxX - sampleMinX),
+      maxWorldHeight / Math.max(1, sampleMaxY - sampleMinY)
+    );
+    this.targetMinX = Number.POSITIVE_INFINITY;
+    this.targetMaxX = Number.NEGATIVE_INFINITY;
+    this.targetMinY = Number.POSITIVE_INFINITY;
+    this.targetMaxY = Number.NEGATIVE_INFINITY;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const sample = samples[i];
+      const tx = (sample.x - CANVAS_WIDTH / 2) * scale;
+      const ty = (CANVAS_HEIGHT / 2 - sample.y) * scale;
+      this.targets[i3] = tx;
+      this.targets[i3 + 1] = ty;
+      this.targets[i3 + 2] = 0;
+      this.targetMinX = Math.min(this.targetMinX, tx);
+      this.targetMaxX = Math.max(this.targetMaxX, tx);
+      this.targetMinY = Math.min(this.targetMinY, ty);
+      this.targetMaxY = Math.max(this.targetMaxY, ty);
+
+      const seed = Math.random();
+      const streamAngle = guideAngle + this.swirlDirection * (0.18 + seed * 1.28);
+      const streamDistance = viewportHeight * (0.08 + seed * 0.68);
+      const streamWidth = (Math.random() - 0.5) * viewportHeight * 0.12;
+      const sx = guideX
+        + Math.cos(streamAngle) * streamDistance * (this.camera.aspect < 0.8 ? 0.72 : 1.08)
+        - Math.sin(streamAngle) * streamWidth;
+      const sy = guideY
+        + Math.sin(streamAngle) * streamDistance * 0.72
+        + Math.cos(streamAngle) * streamWidth;
+      this.starts[i3] = sx;
+      this.starts[i3 + 1] = sy;
+      this.starts[i3 + 2] = (Math.random() - 0.5) * 8 + seed * 2;
+      this.writeWorldPosition(this.positions, i3, sx, sy, this.starts[i3 + 2]);
+      this.seeds[i] = seed;
+      this.color.set(Math.random() > 0.28 ? 0xffe0a7 : 0xb9d4ff).offsetHSL(0, 0, (Math.random() - 0.5) * 0.12);
+      this.colors[i3] = this.color.r;
+      this.colors[i3 + 1] = this.color.g;
+      this.colors[i3 + 2] = this.color.b;
+    }
+
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(this.seeds, 1));
+    this.geometry.setAttribute('aColor', new THREE.BufferAttribute(this.colors, 3));
+    this.geometry.setDrawRange(0, count);
+    this.geometry.computeBoundingSphere();
+  }
+
+  private createScatterTargets(): void {
+    const count = this.seeds.length;
+    const distance = 22;
+    const viewportHeight = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * distance;
+    const viewportWidth = viewportHeight * this.camera.aspect;
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const seed = this.seeds[i];
+      const targetAngle = Math.atan2(this.targets[i3 + 1], this.targets[i3] || 0.001);
+      const angle = targetAngle + this.swirlDirection * (0.92 + seed * 1.42);
+      const radiusX = viewportWidth * (0.48 + seed * 0.42);
+      const radiusY = viewportHeight * (0.4 + seed * 0.38);
+      this.scatterTargets[i3] = Math.cos(angle) * radiusX;
+      this.scatterTargets[i3 + 1] = Math.sin(angle) * radiusY;
+      this.scatterTargets[i3 + 2] = (seed - 0.5) * 12;
+    }
+  }
+
+  private updateGather(progress: number): void {
+    this.captureCameraBasis();
+    const count = this.seeds.length;
+    const targetWidth = Math.max(0.001, this.targetMaxX - this.targetMinX);
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const horizontalOrder = (this.targets[i3] - this.targetMinX) / targetWidth;
+      const delay = horizontalOrder * 0.31 + this.seeds[i] * 0.07;
+      const local = THREE.MathUtils.clamp((progress - delay) / (1 - delay), 0, 1);
+      const eased = 1 - Math.pow(1 - local, 3);
+      const dx = this.targets[i3] - this.starts[i3];
+      const dy = this.targets[i3 + 1] - this.starts[i3 + 1];
+      const length = Math.max(0.001, Math.hypot(dx, dy));
+      const curve = Math.sin(local * Math.PI)
+        * this.swirlDirection
+        * Math.min(3.4, 0.52 + length * (0.12 + this.seeds[i] * 0.05));
+      const x = THREE.MathUtils.lerp(this.starts[i3], this.targets[i3], eased)
+        - (dy / length) * curve;
+      const y = THREE.MathUtils.lerp(this.starts[i3 + 1], this.targets[i3 + 1], eased)
+        + (dx / length) * curve;
+      const z = THREE.MathUtils.lerp(this.starts[i3 + 2], this.targets[i3 + 2], eased);
+      this.writeWorldPosition(this.positions, i3, x, y, z);
+    }
+    this.markPositionsDirty();
+  }
+
+  private updateGathered(): void {
+    this.captureCameraBasis();
+    const count = this.seeds.length;
+    const drift = this.material.uniforms.uTime.value as number;
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const breath = Math.sin(drift * 0.75 + this.seeds[i] * 18) * 0.014;
+      this.writeWorldPosition(
+        this.positions,
+        i3,
+        this.targets[i3],
+        this.targets[i3 + 1] + breath,
+        this.targets[i3 + 2]
+      );
+    }
+    this.markPositionsDirty();
+  }
+
+  private updateScatter(progress: number): void {
+    this.captureCameraBasis();
+    const count = this.seeds.length;
+    const eased = progress * progress * (3 - 2 * progress);
+    const inverse = 1 - eased;
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const startX = this.targets[i3];
+      const startY = this.targets[i3 + 1];
+      const endX = this.scatterTargets[i3];
+      const endY = this.scatterTargets[i3 + 1];
+      const dx = endX - startX;
+      const dy = endY - startY;
+      const length = Math.max(0.001, Math.hypot(dx, dy));
+      const bend = length * (0.28 + this.seeds[i] * 0.14) * this.swirlDirection;
+      const controlX = (startX + endX) * 0.5 - (dy / length) * bend;
+      const controlY = (startY + endY) * 0.5 + (dx / length) * bend;
+      const x = inverse * inverse * startX + 2 * inverse * eased * controlX + eased * eased * endX;
+      const y = inverse * inverse * startY + 2 * inverse * eased * controlY + eased * eased * endY;
+      this.writeWorldPosition(
+        this.positions,
+        i3,
+        x,
+        y,
+        THREE.MathUtils.lerp(this.targets[i3 + 2], this.scatterTargets[i3 + 2], eased)
+      );
+    }
+    this.markPositionsDirty();
+  }
+
+  private writeWorldPosition(target: Float32Array, offset: number, x: number, y: number, z: number): void {
+    target[offset] = this.center.x + this.right.x * x + this.up.x * y + this.forward.x * z;
+    target[offset + 1] = this.center.y + this.right.y * x + this.up.y * y + this.forward.y * z;
+    target[offset + 2] = this.center.z + this.right.z * x + this.up.z * y + this.forward.z * z;
+  }
+
+  private projectLocalPoint(x: number, y: number): { x: number; y: number } {
+    const point = new THREE.Vector3(
+      this.center.x + this.right.x * x + this.up.x * y,
+      this.center.y + this.right.y * x + this.up.y * y,
+      this.center.z + this.right.z * x + this.up.z * y
+    ).project(this.camera);
+    return {
+      x: (point.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-point.y * 0.5 + 0.5) * window.innerHeight,
+    };
+  }
+
+  private markPositionsDirty(): void {
+    (this.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private createVeilTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const context = canvas.getContext('2d')!;
+    const gradient = context.createRadialGradient(256, 128, 8, 256, 128, 250);
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
+    gradient.addColorStop(0.48, 'rgba(0, 0, 0, 0.72)');
+    gradient.addColorStop(0.78, 'rgba(0, 0, 0, 0.24)');
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  dispose(): void {
+    this.scene.remove(this.veil);
+    this.scene.remove(this.points);
+    this.veilTexture.dispose();
+    (this.veil.material as THREE.SpriteMaterial).dispose();
+    this.geometry.dispose();
+    this.material.dispose();
+  }
+}

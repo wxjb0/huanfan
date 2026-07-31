@@ -20,8 +20,9 @@ export class UIManager {
   // 回调
   private onStateChange: ((state: Partial<AppState>) => void) | null = null;
 
-  constructor(themeManager: ThemeManager) {
+  constructor(themeManager: ThemeManager, visible: boolean = true) {
     this.container = document.getElementById('ui') as HTMLDivElement;
+    this.container.hidden = !visible;
     this.toast = new ToastManager();
     this.themeManager = themeManager;
 
@@ -38,7 +39,7 @@ export class UIManager {
       interactionRadius: 20,
       autoRotate: true,
       autoRotateSpeed: 0.5,
-      showUI: true,
+      showUI: visible,
       showStats: false,
       fullscreen: false,
       currentTheme: 'gold',

@@ -2,3 +2,7 @@ node_modules/
 dist/
 .DS_Store
 *.local
+
+# 项目截图（仅本地保留，不入库）
+gift-mode-controls.png
+gift-mode-gift.png
