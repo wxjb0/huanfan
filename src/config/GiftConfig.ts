@@ -1,5 +1,6 @@
 export interface GiftConfig {
   recipient: string;
+  introRecipient: string;
   sender: string;
   date: string;
   pageTitle: string;
@@ -43,7 +44,6 @@ export interface FinaleConfig {
   veilOpacity: number;
   quietRotateSpeed: number;
   interactionHint: string;
-  hintDuration: number;
   title: string;
 }
 
@@ -53,11 +53,12 @@ export interface GiftModeConfig {
 }
 
 export const giftConfig: GiftConfig = {
-  recipient: '特别的你',
+  recipient: '太阳雨',
+  introRecipient: '特别的你',
   sender: '送你星光的人',
   date: '',
   pageTitle: '送给特别的你 - 光年之外',
-  openingLine: '今晚，想把光年之外的一束星光送给你',
+  openingLine: '今晚，想把光年之外的星光\n送给你',
   wishLine: '愿你新的一岁，永远有光奔你而来',
   duration: 6500,
   meteor: {
@@ -75,11 +76,10 @@ export const giftConfig: GiftConfig = {
     trailLifetime: 0.88,
     messageDelay: 1650,
     messageDuration: 4400,
-    maxTriggers: 4,
+    maxTriggers: 3,
     messages: [
       '愿新一岁的你，继续被世界温柔以待',
       '愿所有奔赴，都能遇见属于你的光',
-      '愿你抬头有星，低头有路，身边有爱',
       '谢谢你来到这个世界，也来到我的星空',
     ],
   },
@@ -89,12 +89,11 @@ export const giftConfig: GiftConfig = {
     delayAfterWish: 1500,
     gatherDuration: 4.2,
     scatterDuration: 2.4,
-    sampleStep: 5,
-    maxParticles: 1800,
-    veilOpacity: 0.26,
+    sampleStep: 3,
+    maxParticles: 3200,
+    veilOpacity: 0.98,
     quietRotateSpeed: 0.06,
-    interactionHint: '轻触星空，再接住一颗祝福',
-    hintDuration: 3600,
+    interactionHint: '轻点接星，从亮星划出星迹',
     title: '生日快乐',
   },
   giftMode: {

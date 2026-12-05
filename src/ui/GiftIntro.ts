@@ -58,7 +58,7 @@ function ensureStyles(): void {
     }
     @media (max-width: 640px) {
       .gift-intro { padding: 24px; }
-      .gift-intro__line { font-size: 22px; }
+      .gift-intro__line { font-size: clamp(18px, 5.5vw, 22px); white-space: pre-line; text-wrap: balance; }
       .gift-intro__line--wish { font-size: 17px; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -76,11 +76,11 @@ export function showGiftIntro(config: GiftConfig, onComplete?: () => void): void
 
   const intro = document.createElement('section');
   intro.className = 'gift-intro';
-  intro.setAttribute('aria-label', `送给${config.recipient}的生日祝福`);
+  intro.setAttribute('aria-label', `送给${config.introRecipient}的生日祝福`);
 
   const content = document.createElement('div');
   content.className = 'gift-intro__content';
-  const recipient = createLine('gift-intro__recipient', `致 ${config.recipient}`);
+  const recipient = createLine('gift-intro__recipient', `致 ${config.introRecipient}`);
   const opening = createLine('gift-intro__line', config.openingLine);
   const wish = createLine('gift-intro__line gift-intro__line--wish', config.wishLine);
   content.append(recipient, opening, wish);

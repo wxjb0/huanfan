@@ -20,7 +20,7 @@ export class FinaleNameSystem {
   private readonly forward = new THREE.Vector3();
   private readonly center = new THREE.Vector3();
   private readonly color = new THREE.Color();
-  private readonly guideNdc = new THREE.Vector2(0.55, 0.18);
+  private trails: THREE.Vector2[][] = [];
 
   private positions = new Float32Array(0);
   private starts = new Float32Array(0);
@@ -58,10 +58,10 @@ export class FinaleNameSystem {
         varying float vAlpha;
         void main() {
           vColor = aColor;
-          float twinkle = 0.82 + 0.18 * sin(uTime * (1.5 + aSeed * 1.8) + aSeed * 31.0);
+          float twinkle = 0.94 + 0.06 * sin(uTime * (1.5 + aSeed * 1.8) + aSeed * 31.0);
           vAlpha = twinkle * uOpacity;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          float pointSize = (1.1 + aSeed) * uPixelRatio;
+          float pointSize = (1.7 + aSeed * 0.65) * uPixelRatio;
           gl_PointSize = pointSize * (38.0 / -mvPosition.z);
           gl_Position = projectionMatrix * mvPosition;
         }
@@ -74,7 +74,7 @@ export class FinaleNameSystem {
           if (d > 0.5) discard;
           float glow = pow(max(0.0, 1.0 - d * 2.0), 1.55);
           float core = exp(-d * d * 34.0);
-          gl_FragColor = vec4(vColor * (0.8 + core * 0.28), (glow * 0.66 + core * 0.18) * vAlpha);
+          gl_FragColor = vec4(vColor, (glow * 0.72 + core * 0.48) * vAlpha);
         }
       `,
       transparent: true,
@@ -106,20 +106,20 @@ export class FinaleNameSystem {
   gather(
     name: string,
     config: FinaleConfig,
-    guideNdc: Readonly<{ x: number; y: number }>,
+    trails: readonly THREE.Vector2[][],
     callbacks: FinaleCallbacks = {}
   ): boolean {
-    if (this.state !== 'idle') return false;
+    if (this.state !== 'idle' || !trails.length || trails.some(path => !path.length)) return false;
     const samples = this.sampleText(name, config);
     if (samples.length === 0) return false;
 
     this.config = config;
     this.callbacks = callbacks;
-    this.guideNdc.set(
-      THREE.MathUtils.clamp(guideNdc.x, -0.82, 0.82),
-      THREE.MathUtils.clamp(guideNdc.y, -0.68, 0.68)
-    );
-    this.swirlDirection = this.guideNdc.x >= 0 ? -1 : 1;
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 22;
+    this.trails = trails.map(path => path.slice().reverse().map(p =>
+      new THREE.Vector2(p.x * halfHeight * this.camera.aspect, p.y * halfHeight)
+    ));
+    this.swirlDirection = this.trails[this.trails.length - 1][0].x >= 0 ? -1 : 1;
     this.captureCameraBasis();
     this.createParticleData(samples);
     this.elapsed = 0;
@@ -239,8 +239,8 @@ export class FinaleNameSystem {
     const viewportHeight = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 22;
     const viewportWidth = viewportHeight * this.camera.aspect;
     this.veil.scale.set(
-      viewportWidth * 1.08,
-      viewportHeight * 0.94,
+      viewportWidth * 1.22,
+      viewportHeight * 0.62,
       1
     );
   }
@@ -260,9 +260,6 @@ export class FinaleNameSystem {
     const widthRatio = this.camera.aspect < 0.8 ? 0.76 : 0.62;
     const maxWorldWidth = viewportWidth * widthRatio;
     const maxWorldHeight = viewportHeight * 0.28;
-    const guideX = this.guideNdc.x * viewportWidth * 0.5;
-    const guideY = this.guideNdc.y * viewportHeight * 0.5;
-    const guideAngle = Math.atan2(guideY, guideX || 0.001);
     const sampleMinX = Math.min(...samples.map(sample => sample.x));
     const sampleMaxX = Math.max(...samples.map(sample => sample.x));
     const sampleMinY = Math.min(...samples.map(sample => sample.y));
@@ -290,19 +287,14 @@ export class FinaleNameSystem {
       this.targetMaxY = Math.max(this.targetMaxY, ty);
 
       const seed = Math.random();
-      const streamAngle = guideAngle + this.swirlDirection * (0.18 + seed * 1.28);
-      const streamDistance = viewportHeight * (0.08 + seed * 0.68);
-      const streamWidth = (Math.random() - 0.5) * viewportHeight * 0.12;
-      const sx = guideX
-        + Math.cos(streamAngle) * streamDistance * (this.camera.aspect < 0.8 ? 0.72 : 1.08)
-        - Math.sin(streamAngle) * streamWidth;
-      const sy = guideY
-        + Math.sin(streamAngle) * streamDistance * 0.72
-        + Math.cos(streamAngle) * streamWidth;
+      const path = this.trails[i % this.trails.length];
+      const origin = path[path.length - 1];
+      const sx = origin.x;
+      const sy = origin.y;
       this.starts[i3] = sx;
       this.starts[i3 + 1] = sy;
-      this.starts[i3 + 2] = (Math.random() - 0.5) * 8 + seed * 2;
-      this.writeWorldPosition(this.positions, i3, sx, sy, this.starts[i3 + 2]);
+      this.starts[i3 + 2] = 0;
+      this.writeWorldPosition(this.positions, i3, path[0].x, path[0].y, 0);
       this.seeds[i] = seed;
       this.color.set(Math.random() > 0.28 ? 0xffe0a7 : 0xb9d4ff).offsetHSL(0, 0, (Math.random() - 0.5) * 0.12);
       this.colors[i3] = this.color.r;
@@ -344,11 +336,23 @@ export class FinaleNameSystem {
       const horizontalOrder = (this.targets[i3] - this.targetMinX) / targetWidth;
       const delay = horizontalOrder * 0.31 + this.seeds[i] * 0.07;
       const local = THREE.MathUtils.clamp((progress - delay) / (1 - delay), 0, 1);
-      const eased = 1 - Math.pow(1 - local, 3);
+      const path = this.trails[i % this.trails.length];
+      const traceDuration = path.length > 1 ? 0.30 : 0;
+      if (local < traceDuration) {
+        const position = local / traceDuration * (path.length - 1);
+        const index = Math.floor(position);
+        const a = path[index], b = path[index + 1];
+        this.writeWorldPosition(this.positions, i3,
+          THREE.MathUtils.lerp(a.x, b.x, position - index),
+          THREE.MathUtils.lerp(a.y, b.y, position - index), 0);
+        continue;
+      }
+      const flight = (local - traceDuration) / (1 - traceDuration);
+      const eased = 1 - Math.pow(1 - flight, 3);
       const dx = this.targets[i3] - this.starts[i3];
       const dy = this.targets[i3 + 1] - this.starts[i3 + 1];
       const length = Math.max(0.001, Math.hypot(dx, dy));
-      const curve = Math.sin(local * Math.PI)
+      const curve = Math.sin(flight * Math.PI)
         * this.swirlDirection
         * Math.min(3.4, 0.52 + length * (0.12 + this.seeds[i] * 0.05));
       const x = THREE.MathUtils.lerp(this.starts[i3], this.targets[i3], eased)
@@ -436,10 +440,11 @@ export class FinaleNameSystem {
     canvas.width = 512;
     canvas.height = 256;
     const context = canvas.getContext('2d')!;
-    const gradient = context.createRadialGradient(256, 128, 8, 256, 128, 250);
-    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.96)');
-    gradient.addColorStop(0.48, 'rgba(0, 0, 0, 0.72)');
-    gradient.addColorStop(0.78, 'rgba(0, 0, 0, 0.24)');
+    context.scale(2, 1);
+    const gradient = context.createRadialGradient(128, 128, 0, 128, 128, 128);
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    gradient.addColorStop(0.58, 'rgba(0, 0, 0, 0.99)');
+    gradient.addColorStop(0.78, 'rgba(0, 0, 0, 0.70)');
     gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
     context.fillStyle = gradient;
     context.fillRect(0, 0, canvas.width, canvas.height);

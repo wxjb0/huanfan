@@ -17,6 +17,8 @@ function ensureStyles(): void {
     }
     .gift-wish {
       position: absolute;
+      left: var(--wish-x);
+      top: var(--wish-y);
       width: min(520px, calc(100vw - 48px));
       margin: 0;
       color: rgba(246, 241, 231, 0.94);
@@ -37,8 +39,14 @@ function ensureStyles(): void {
     }
     @media (max-width: 640px) {
       .gift-wish {
+        top: 72%;
+        left: 50%;
         width: calc(100vw - 48px);
         font-size: 17px;
+        padding: 20px 8px;
+        background: radial-gradient(ellipse closest-side, rgba(2, 3, 9, .88) 30%, transparent 100%);
+        text-shadow: 0 1px 4px #080910;
+        text-wrap: balance;
       }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -70,16 +78,16 @@ export function showGiftWish(
   const availableWidth = Math.min(520, window.innerWidth - 48);
   const horizontalPadding = availableWidth / 2 + 24;
   const verticalPadding = Math.min(110, window.innerHeight * 0.16);
-  wish.style.left = `${THREE.MathUtils.clamp(
+  wish.style.setProperty('--wish-x', `${THREE.MathUtils.clamp(
     screenX,
     horizontalPadding,
     window.innerWidth - horizontalPadding
-  )}px`;
-  wish.style.top = `${THREE.MathUtils.clamp(
+  )}px`);
+  wish.style.setProperty('--wish-y', `${THREE.MathUtils.clamp(
     screenY,
     verticalPadding,
     window.innerHeight - verticalPadding
-  )}px`;
+  )}px`);
   layer.appendChild(wish);
 
   window.setTimeout(() => wish.classList.add('is-visible'), 40);

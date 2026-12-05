@@ -10,6 +10,7 @@ import { giftConfig } from './config/GiftConfig';
 import { showGiftIntro } from './ui/GiftIntro';
 import { MeteorSystem } from './effects/MeteorSystem';
 import { showGiftWish } from './ui/GiftWish';
+import { bindStarGesture, GiftStarTrails } from './ui/GiftStarTrails';
 import { FinaleNameSystem } from './effects/FinaleNameSystem';
 import {
   hideFinaleCaption,
@@ -56,13 +57,16 @@ class ParticleDreamscape {
   private finaleNameSystem!: FinaleNameSystem;
   private interactiveMeteorReady: boolean = false;
   private interactiveMeteorCount: number = 0;
-  private lastInteractiveMeteorAt: number = Number.NEGATIVE_INFINITY;
+  private nextMeteorTimer: number | null = null;
   private openingMeteorTimer: number | null = null;
   private giftMessageTimer: number | null = null;
   private finaleTimer: number | null = null;
   private finaleQuietTimer: number | null = null;
   private finaleSequenceActive: boolean = false;
-  private readonly finaleGuideNdc = new THREE.Vector2(0.55, 0.18);
+  private readonly starTrails = new GiftStarTrails();
+  private readonly canvasGestures = new AbortController();
+  private hintGestures?: AbortController;
+  private readyStar?: HTMLButtonElement;
   private cameraAutoRotateEnabled: boolean = true;
   private currentCameraRotateSpeed: number = 0.5;
   private finaleRestoreRotateSpeed: number = 0.5;
@@ -99,7 +103,8 @@ class ParticleDreamscape {
     this.inputManager = new InputManager(
       this.canvas,
       this.engine.camera.camera,
-      this.particleSystem.mesh
+      this.particleSystem.mesh,
+      showControls ? undefined : () => this.catchReadyMeteor()
     );
 
     // 初始化手势追踪器
@@ -515,11 +520,13 @@ class ParticleDreamscape {
 
     // 设置旋转回调
     this.inputManager.setOnRotate((deltaX, deltaY) => {
+      if (this.shouldBlockFinaleInteraction()) return;
       this.engine.camera.rotate(deltaX * 0.005, deltaY * 0.005);
     });
 
     // 设置缩放回调
     this.inputManager.setOnZoom((delta) => {
+      if (this.shouldBlockFinaleInteraction()) return;
       this.engine.camera.zoom(delta);
     });
 
@@ -576,30 +583,19 @@ class ParticleDreamscape {
       this.toggleHandTracking();
     });
 
-    // 点击触发超新星爆发
-    this.canvas.addEventListener('click', (e: MouseEvent) => {
+    // 空白处轻点接星，拖动仍由相机处理。
+    this.canvas.style.touchAction = 'none';
+    bindStarGesture(this.canvas, this.canvasGestures.signal, (x, y) => {
       if (this.shouldBlockFinaleInteraction()) return;
-      this.triggerExplosion(e.clientX, e.clientY);
-      this.tryTriggerGiftMeteor(e.clientX, e.clientY);
-    });
-
-    // 触摸触发超新星爆发
-    this.canvas.addEventListener('touchstart', (e: TouchEvent) => {
-      if (e.touches.length === 1) {
-        if (this.shouldBlockFinaleInteraction()) return;
-        this.triggerExplosion(e.touches[0].clientX, e.touches[0].clientY);
-        this.tryTriggerGiftMeteor(e.touches[0].clientX, e.touches[0].clientY);
-      }
+      this.triggerExplosion(x, y);
+      this.tryTriggerGiftMeteor(x, y);
     });
   }
 
   private tryTriggerGiftMeteor(screenX: number, screenY: number): void {
     const config = giftConfig.interactiveMeteor;
-    const now = performance.now();
     if (!this.interactiveMeteorReady || !config.enabled) return;
     if (this.interactiveMeteorCount >= config.maxTriggers || config.messages.length === 0) return;
-    if (now - this.lastInteractiveMeteorAt < config.cooldown) return;
-    hideGiftHint();
 
     const pointerX = (screenX / window.innerWidth) * 2 - 1;
     const pointerY = -(screenY / window.innerHeight) * 2 + 1;
@@ -610,15 +606,17 @@ class ParticleDreamscape {
     });
     if (!started) return;
 
-    this.lastInteractiveMeteorAt = now;
+    this.interactiveMeteorReady = false;
+    this.starTrails.collect(screenX, screenY);
+    this.hintGestures?.abort();
+    this.readyStar = undefined;
+    hideGiftHint();
     const message = config.messages[this.interactiveMeteorCount % config.messages.length];
     this.interactiveMeteorCount += 1;
     const shouldStartFinale = giftConfig.finale.enabled
       && this.interactiveMeteorCount >= giftConfig.finale.triggerAfter;
     if (shouldStartFinale) {
-      this.interactiveMeteorReady = false;
       this.finaleSequenceActive = true;
-      this.finaleGuideNdc.set(pointerX, pointerY);
       this.canvas.style.cursor = '';
     }
     const destinationX = screenX > window.innerWidth / 2
@@ -638,10 +636,16 @@ class ParticleDreamscape {
         this.finaleTimer = null;
         this.beginFinaleQuietMoment();
       }, config.messageDelay + config.messageDuration);
+    } else if (this.interactiveMeteorCount < config.maxTriggers) {
+      this.nextMeteorTimer = window.setTimeout(() => {
+        this.nextMeteorTimer = null;
+        this.enableGiftInteraction();
+      }, Math.max(config.cooldown, config.messageDelay + config.messageDuration));
     }
   }
 
   private beginFinaleQuietMoment(): void {
+    this.starTrails.brighten();
     const config = giftConfig.finale;
     this.finaleRestoreRotateSpeed = this.currentCameraRotateSpeed;
     this.animateCameraRotateSpeed(
@@ -660,7 +664,7 @@ class ParticleDreamscape {
     const started = this.finaleNameSystem.gather(
       giftConfig.recipient,
       config,
-      this.finaleGuideNdc,
+      this.starTrails.paths,
       {
         onGathered: () => {
           const signOff = giftConfig.date
@@ -670,12 +674,16 @@ class ParticleDreamscape {
         },
       }
     );
-    if (started) return;
+    if (started) {
+      this.starTrails.gather();
+      return;
+    }
 
     this.finaleSequenceActive = false;
-    this.interactiveMeteorReady = true;
+    this.interactiveMeteorCount -= 1;
+    this.starTrails.undoLast();
     this.animateCameraRotateSpeed(this.finaleRestoreRotateSpeed, 900);
-    showGiftHint(config.interactionHint, config.hintDuration);
+    this.enableGiftInteraction();
   }
 
   private shouldBlockFinaleInteraction(): boolean {
@@ -683,9 +691,19 @@ class ParticleDreamscape {
   }
 
   private enableGiftInteraction(): void {
+    if (!giftConfig.interactiveMeteor.enabled || !giftConfig.interactiveMeteor.messages.length) return;
     this.finaleSequenceActive = false;
     this.interactiveMeteorReady = true;
-    showGiftHint(giftConfig.finale.interactionHint, giftConfig.finale.hintDuration);
+    this.readyStar = showGiftHint(giftConfig.finale.interactionHint, this.interactiveMeteorCount, () => this.catchReadyMeteor());
+    this.hintGestures = new AbortController();
+    bindStarGesture(this.readyStar, this.hintGestures.signal,
+      (x, y) => this.tryTriggerGiftMeteor(x, y), this.starTrails.draw);
+  }
+
+  private catchReadyMeteor(): void {
+    if (!this.readyStar) return;
+    const box = this.readyStar.getBoundingClientRect();
+    this.tryTriggerGiftMeteor(box.left + box.width / 2, box.top + box.height / 2);
   }
 
   private animateCameraRotateSpeed(targetSpeed: number, duration: number): void {
@@ -867,6 +885,10 @@ class ParticleDreamscape {
   }
 
   dispose(): void {
+    this.canvasGestures.abort();
+    this.hintGestures?.abort();
+    this.starTrails.dispose();
+    if (this.nextMeteorTimer !== null) window.clearTimeout(this.nextMeteorTimer);
     if (this.openingMeteorTimer !== null) window.clearTimeout(this.openingMeteorTimer);
     if (this.giftMessageTimer !== null) window.clearTimeout(this.giftMessageTimer);
     if (this.finaleTimer !== null) window.clearTimeout(this.finaleTimer);

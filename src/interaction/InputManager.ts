@@ -27,7 +27,8 @@ export class InputManager {
   constructor(
     canvas: HTMLCanvasElement,
     camera: THREE.PerspectiveCamera,
-    particleMesh: THREE.Points
+    particleMesh: THREE.Points,
+    private readonly activateGift?: () => void
   ) {
     this.canvas = canvas;
     this.camera = camera;
@@ -50,7 +51,7 @@ export class InputManager {
     this.canvas.addEventListener('touchend', this.onTouchEnd.bind(this));
 
     // 键盘事件
-    window.addEventListener('keydown', this.onKeyDown.bind(this));
+    window.addEventListener('keydown', this.onKeyDown);
   }
 
   private onMouseDown(event: MouseEvent): void {
@@ -201,7 +202,14 @@ export class InputManager {
     }
   }
 
-  private onKeyDown(event: KeyboardEvent): void {
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (this.activateGift && (event.key === 'Enter' || event.key === ' ')) {
+      if (event.target === document.body || event.target === this.canvas) {
+        event.preventDefault();
+        if (!event.repeat) this.activateGift();
+      }
+      return;
+    }
     switch (event.key) {
       case ' ':
         // 暂停/播放
@@ -264,6 +272,7 @@ export class InputManager {
   }
 
   dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
     // 移除事件监听器
     this.canvas.removeEventListener('mousedown', this.onMouseDown.bind(this));
     this.canvas.removeEventListener('mousemove', this.onMouseMove.bind(this));

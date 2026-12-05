@@ -1,5 +1,4 @@
 const STYLE_ID = 'gift-hint-style';
-let hintTimer: number | null = null;
 let finaleTimers: number[] = [];
 
 function ensureStyles(): void {
@@ -28,6 +27,17 @@ function ensureStyles(): void {
       overflow-wrap: anywhere;
     }
     .gift-interaction-hint {
+      width: fit-content;
+      max-width: calc(100% - 48px);
+      min-width: 48px;
+      min-height: 48px;
+      padding: 8px 16px;
+      border: 0;
+      background: transparent;
+      pointer-events: auto;
+      cursor: pointer;
+      touch-action: none;
+      user-select: none;
       bottom: max(104px, calc(env(safe-area-inset-bottom) + 92px));
       color: rgba(237, 240, 248, 0.74);
       font-size: 15px;
@@ -41,6 +51,22 @@ function ensureStyles(): void {
       opacity: 1;
       transform: translate(-50%, 0);
     }
+    .gift-interaction-hint::before {
+      content: '';
+      display: block;
+      width: 14px;
+      height: 14px;
+      margin: 0 auto 4px;
+      background: #ffe2ad;
+      clip-path: polygon(50% 0, 61% 40%, 100% 50%, 61% 60%, 50% 100%, 39% 60%, 0 50%, 39% 40%);
+      animation: gift-star-appear 1.1s ease-out both;
+    }
+    @keyframes gift-star-appear {
+      from { opacity: 0; transform: scale(.55); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .gift-interaction-hint:focus-visible { outline: 1px solid #ffe2ad; outline-offset: 4px; }
+    .gift-interaction-hint:disabled { pointer-events: none; }
     .gift-finale-copy {
       top: calc(50% + 120px);
     }
@@ -76,6 +102,7 @@ function ensureStyles(): void {
       .gift-finale-signoff { font-size: 13px; }
     }
     @media (prefers-reduced-motion: reduce) {
+      .gift-interaction-hint::before { animation: none; }
       .gift-interaction-hint,
       .gift-finale-title,
       .gift-finale-signoff { transition-duration: 120ms; }
@@ -101,23 +128,29 @@ function removeEmptyLayer(): void {
   if (layer?.childElementCount === 0) layer.remove();
 }
 
-export function showGiftHint(message: string, duration: number): void {
-  hideGiftHint();
-  const hint = document.createElement('p');
+export function showGiftHint(message: string, count: number, onActivate: () => void): HTMLButtonElement {
+  document.querySelector('.gift-interaction-hint')?.remove();
+  const hint = document.createElement('button');
   hint.className = 'gift-interaction-hint';
-  hint.textContent = message;
+  hint.type = 'button';
+  if (count === 0) hint.textContent = message;
+  else {
+    hint.style.left = count % 2 ? '25%' : '76%';
+    hint.style.bottom = count % 2 ? '64%' : '55%';
+  }
+  hint.setAttribute('aria-label', count === 0 ? message : '接住下一颗祝福');
+  hint.addEventListener('click', event => {
+    if (event.detail === 0) onActivate();
+  });
   getLayer().appendChild(hint);
   window.setTimeout(() => hint.classList.add('is-visible'), 40);
-  hintTimer = window.setTimeout(() => hideGiftHint(), duration);
+  return hint;
 }
 
 export function hideGiftHint(): void {
-  if (hintTimer !== null) {
-    window.clearTimeout(hintTimer);
-    hintTimer = null;
-  }
-  const hint = document.querySelector<HTMLElement>('.gift-interaction-hint');
+  const hint = document.querySelector<HTMLButtonElement>('.gift-interaction-hint');
   if (!hint) return;
+  hint.disabled = true;
   hint.classList.remove('is-visible');
   window.setTimeout(() => {
     hint.remove();
@@ -144,9 +177,9 @@ export function showFinaleCaption(title: string, signOff: string): void {
   }
 
   getLayer().appendChild(copy);
-  finaleTimers.push(window.setTimeout(() => titleElement.classList.add('is-visible'), 80));
+  finaleTimers.push(window.setTimeout(() => titleElement.classList.add('is-visible'), 950));
   if (signOffElement) {
-    finaleTimers.push(window.setTimeout(() => signOffElement?.classList.add('is-visible'), 1150));
+    finaleTimers.push(window.setTimeout(() => signOffElement?.classList.add('is-visible'), 2000));
   }
 }
 
