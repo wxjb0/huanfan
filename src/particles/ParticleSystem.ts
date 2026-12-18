@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ParticleConfig, ParticleData, InteractionData } from '../types';
+import { InteractionData, ParticleConfig, ParticleData } from '../types';
 
 export class ParticleSystem {
   private config: ParticleConfig;
@@ -11,17 +11,12 @@ export class ParticleSystem {
   // 粒子纹理
   private texture: THREE.Texture | null = null;
 
-  // 当前颜色方案 - 用于粒子重生时着色
+  // 当前颜色方案，用于粒子重生和风格切换。
   private currentColors: THREE.Color[] = [];
-
-  // 预分配的临时变量 - 避免每帧 GC 压力
-  private _scratchVec3A = new THREE.Vector3();
-  private _scratchVec3B = new THREE.Vector3();
-  private _tempColor = new THREE.Color();
   private _posResult = new THREE.Vector3();
   private _blending: THREE.Blending;
 
-  // 性能优化：缓存频繁访问的属性引用
+  // 缓存频繁访问的 GPU 属性，减少每帧查询开销。
   private _positionAttr!: THREE.BufferAttribute;
   private _colorAttr!: THREE.BufferAttribute;
   private _sizeAttr!: THREE.BufferAttribute;
@@ -35,13 +30,11 @@ export class ParticleSystem {
     this.initMaterial();
     this.initMesh();
 
-    // 缓存属性引用，避免每帧 getAttribute 调用
     this._positionAttr = this.geometry.getAttribute('position') as THREE.BufferAttribute;
     this._colorAttr = this.geometry.getAttribute('color') as THREE.BufferAttribute;
     this._sizeAttr = this.geometry.getAttribute('size') as THREE.BufferAttribute;
     this._ageRatioAttr = this.geometry.getAttribute('ageRatio') as THREE.BufferAttribute;
 
-    // 初始化默认颜色方案
     if (this.config.emitterType === 'ring') {
       this.currentColors = [new THREE.Color(0xaaccff), new THREE.Color(0xffffff)];
     } else {
@@ -69,7 +62,6 @@ export class ParticleSystem {
   private initGeometry(): void {
     this.geometry = new THREE.BufferGeometry();
 
-    // 设置顶点属性
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.data.positions, 3));
     this.geometry.setAttribute('color', new THREE.BufferAttribute(this.data.colors, 4));
     this.geometry.setAttribute('size', new THREE.BufferAttribute(this.data.sizes, 1));
@@ -97,9 +89,6 @@ export class ParticleSystem {
     this.mesh = new THREE.Points(this.geometry, this.material);
   }
 
-  /**
-   * 粒子纹理 — 柔和的光晕，中心实心向外渐隐
-   */
   private createParticleTexture(): THREE.Texture {
     const size = 128;
     const canvas = document.createElement('canvas');
@@ -109,7 +98,6 @@ export class ParticleSystem {
 
     const center = size / 2;
     const gradient = ctx.createRadialGradient(center, center, 0, center, center, center);
-    // 更柔和的渐变：中心实心，平滑过渡到透明
     gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
     gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.95)');
     gradient.addColorStop(0.4, 'rgba(255, 255, 255, 0.7)');
@@ -125,9 +113,6 @@ export class ParticleSystem {
     return texture;
   }
 
-  /**
-   * 粒子顶点着色器 — 传递 ageRatio
-   */
   private getVertexShader(): string {
     return `
       attribute float size;
@@ -152,9 +137,6 @@ export class ParticleSystem {
     `;
   }
 
-  /**
-   * 粒子片段着色器 — 柔和辉光
-   */
   private getFragmentShader(): string {
     return `
       uniform sampler2D uTexture;
@@ -166,11 +148,9 @@ export class ParticleSystem {
       void main() {
         vec4 texColor = texture2D(uTexture, gl_PointCoord);
 
-        // 从纹理中心向外的额外柔和辉光
         float dist = length(gl_PointCoord - vec2(0.5));
         float innerGlow = 1.0 - smoothstep(0.0, 0.4, dist);
 
-        // 生命淡入淡出
         float alphaFade = 1.0;
         if (vAgeRatio < 0.1) {
           alphaFade = vAgeRatio / 0.1;
@@ -178,7 +158,6 @@ export class ParticleSystem {
           alphaFade = (1.0 - vAgeRatio) / 0.15;
         }
 
-        // 最终颜色
         float finalAlpha = texColor.a * vColor.a * alphaFade;
         vec3 finalColor = vColor.rgb * (texColor.rgb + innerGlow * 0.3);
         gl_FragColor = vec4(finalColor, finalAlpha);
@@ -197,7 +176,6 @@ export class ParticleSystem {
     const i3 = index * 3;
     const i4 = index * 4;
 
-    // 根据发射器类型生成位置
     switch (this.config.emitterType) {
       case 'sphere':
         this.generateSpherePositionTo(i3);
@@ -212,24 +190,20 @@ export class ParticleSystem {
         this.generateSpherePositionTo(i3);
     }
 
-    // 保存为目标位置
     this.data.targetPositions[i3] = this.data.positions[i3];
     this.data.targetPositions[i3 + 1] = this.data.positions[i3 + 1];
     this.data.targetPositions[i3 + 2] = this.data.positions[i3 + 2];
 
-    // 初始时从中心开始
     if (initial) {
       this.data.positions[i3] = 0;
       this.data.positions[i3 + 1] = 0;
       this.data.positions[i3 + 2] = 0;
     }
 
-    // 重置速度
     this.data.velocities[i3] = 0;
     this.data.velocities[i3 + 1] = 0;
     this.data.velocities[i3 + 2] = 0;
 
-    // 设置颜色
     if (this.currentColors.length > 0) {
       const color = this.currentColors[Math.floor(Math.random() * this.currentColors.length)];
       this.data.colors[i4] = color.r;
@@ -242,7 +216,6 @@ export class ParticleSystem {
     }
     this.data.colors[i4 + 3] = 1.0;
 
-    // 根据到中心的距离调整大小
     const distanceFromCenter = Math.sqrt(
       this.data.positions[i3] * this.data.positions[i3] +
       this.data.positions[i3 + 1] * this.data.positions[i3 + 1] +
@@ -250,10 +223,8 @@ export class ParticleSystem {
     );
     const maxRadius = this.config.emitterType === 'ring' ? this.config.ringRadius : this.config.sphereRadius;
     const sizeFactor = 1.0 - (distanceFromCenter / (maxRadius * 2));
-    // 增大粒子尺寸，使其更明显
     this.data.sizes[index] = (0.5 + Math.random() * 0.8) * (0.6 + sizeFactor * 0.4);
 
-    // 设置生命周期
     this.data.lifetimes[index] = 5 + Math.random() * 10;
     this.data.ages[index] = initial ? Math.random() * this.data.lifetimes[index] : 0;
     this.data.ageRatios[index] = this.data.ages[index] / this.data.lifetimes[index];
@@ -292,9 +263,6 @@ export class ParticleSystem {
     this.data.positions[offset + 2] = (Math.random() - 0.5) * 10;
   }
 
-  /**
-   * 性能优化：直接数组操作，内联计算，减少方法调用
-   */
   update(deltaTime: number, interaction: InteractionData): void {
     const count = this.config.count;
     const interactionPos = interaction.position;
@@ -305,7 +273,6 @@ export class ParticleSystem {
     const intForce = interaction.force;
     const intType = interaction.type;
 
-    // 直接操作底层数组，避免 BufferAttribute 方法调用开销
     const pos = this.data.positions;
     const vel = this.data.velocities;
     const acc = this.data.accelerations;
@@ -313,9 +280,7 @@ export class ParticleSystem {
     const ages = this.data.ages;
     const lifetimes = this.data.lifetimes;
     const ageRatios = this.data.ageRatios;
-    const sizes = this.data.sizes;
 
-    // 交互力计算预设值
     const hasInteraction = interactionPos !== null;
     const ix = hasInteraction ? interactionPos!.x : 0;
     const iy = hasInteraction ? interactionPos!.y : 0;
@@ -324,7 +289,6 @@ export class ParticleSystem {
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
 
-      // --- 交互力（内联，避免方法调用） ---
       if (hasInteraction) {
         const dx = pos[i3] - ix;
         const dy = pos[i3 + 1] - iy;
@@ -360,7 +324,6 @@ export class ParticleSystem {
         acc[i3 + 2] = 0;
       }
 
-      // --- 速度更新（内联摩擦力 + 返回力） ---
       const retX = tgt[i3] - pos[i3];
       const retY = tgt[i3 + 1] - pos[i3 + 1];
       const retZ = tgt[i3 + 2] - pos[i3 + 2];
@@ -369,12 +332,10 @@ export class ParticleSystem {
       vel[i3 + 1] = (vel[i3 + 1] + acc[i3 + 1] * deltaTime + retY * returnSpeed) * friction;
       vel[i3 + 2] = (vel[i3 + 2] + acc[i3 + 2] * deltaTime + retZ * returnSpeed) * friction;
 
-      // --- 位置更新 ---
       pos[i3] += vel[i3] * deltaTime;
       pos[i3 + 1] += vel[i3 + 1] * deltaTime;
       pos[i3 + 2] += vel[i3 + 2] * deltaTime;
 
-      // --- 年龄更新 ---
       ages[i] += deltaTime;
       const lifetime = lifetimes[i];
       if (ages[i] >= lifetime) {
@@ -384,7 +345,6 @@ export class ParticleSystem {
       }
     }
 
-    // 更新 GPU 缓冲区
     this.updateGPUBuffers();
   }
 

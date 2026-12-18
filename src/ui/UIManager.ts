@@ -1,685 +1,510 @@
-import { ToastManager } from './Toast';
-import { StyleManager } from '../utils/StyleManager';
-import { AppState } from '../types';
+import { GiftConfig } from '../config/GiftConfig';
+
+export interface UIManagerCallbacks {
+  onOpen: () => void | Promise<void>;
+  onReplay: () => void;
+  onSoundChange: (muted: boolean) => void;
+}
 
 export class UIManager {
   private container: HTMLDivElement;
-  private toast: ToastManager;
-  private styleManager: StyleManager;
+  private config: GiftConfig;
+  private callbacks: UIManagerCallbacks | null = null;
+  private styleElement: HTMLStyleElement;
+  private opening: HTMLDivElement;
+  private message: HTMLDivElement;
+  private interactionHint: HTMLDivElement;
+  private finale: HTMLDivElement;
+  private soundButton: HTMLButtonElement;
+  private messageTimer: number | null = null;
+  private muted: boolean;
 
-  // 状态
-  private state: AppState;
-
-  // UI 元素
-  private infoPanel: HTMLDivElement | null = null;
-  private controlPanel: HTMLDivElement | null = null;
-  private settingsPanel: HTMLDivElement | null = null;
-  private stylePanel: HTMLDivElement | null = null;
-  private helpPanel: HTMLDivElement | null = null;
-
-  // 回调
-  private onStateChange: ((state: Partial<AppState>) => void) | null = null;
-
-  constructor(styleManager: StyleManager) {
+  constructor(config: GiftConfig, muted: boolean) {
     this.container = document.getElementById('ui') as HTMLDivElement;
-    this.toast = new ToastManager();
-    this.styleManager = styleManager;
+    this.config = config;
+    this.muted = muted;
 
-    // 初始化默认状态
-    this.state = {
-      particleCount: 30000,
-      emitterType: 'sphere',
-      bloomIntensity: 1.5,
-      dofEnabled: false,
-      dofFocus: 50,
-      motionBlurEnabled: false,
-      interactionMode: 'attract',
-      interactionForce: 50,
-      interactionRadius: 20,
-      autoRotate: true,
-      autoRotateSpeed: 0.5,
-      showUI: true,
-      showStats: false,
-      fullscreen: false,
-      currentStyle: 'original',
-      mouseInteraction: false,
-    };
+    this.styleElement = document.createElement('style');
+    this.styleElement.textContent = this.createStyles();
+    document.head.appendChild(this.styleElement);
 
-    this.createUI();
+    this.opening = this.createOpening();
+    this.message = this.createMessage();
+    this.interactionHint = this.createInteractionHint();
+    this.finale = this.createFinale();
+    this.soundButton = this.createSoundButton();
+    this.updateSoundButton();
   }
 
-  private createUI(): void {
-    this.createInfoPanel();
-    this.createControlPanel();
-    this.createTopButtons();
+  setCallbacks(callbacks: UIManagerCallbacks): void {
+    this.callbacks = callbacks;
   }
 
-  private createInfoPanel(): void {
-    this.infoPanel = document.createElement('div');
-    this.infoPanel.className = 'info-panel';
-    this.infoPanel.style.cssText = `
-      position: absolute;
-      top: 20px;
-      left: 20px;
-      background: rgba(0, 0, 0, 0.7);
-      padding: 16px;
-      border-radius: 8px;
-      font-size: 12px;
-      line-height: 1.6;
-      min-width: 180px;
-    `;
-
-    this.infoPanel.innerHTML = `
-      <div style="font-size: 18px; font-weight: 600; margin-bottom: 8px;">粒子 · 幻境 <span style="font-size: 12px; color: #aaa;">v1.0</span></div>
-      <div><span style="color: #4caf50;">●</span> LIVE <span id="fps">60</span> fps</div>
-      <div>粒子数: <span id="particleCount">30,000</span></div>
-      <div>交互: <span id="interactionMode">吸引</span>模式</div>
-      <div style="margin-top: 8px; color: #888;">作者: 奇点回响</div>
-    `;
-
-    this.container.appendChild(this.infoPanel);
+  hideOpening(): void {
+    this.opening.classList.add('is-hidden');
   }
 
-  private createControlPanel(): void {
-    this.controlPanel = document.createElement('div');
-    this.controlPanel.className = 'control-panel';
-    this.controlPanel.style.cssText = `
-      position: absolute;
-      bottom: 20px;
-      left: 50%;
-      transform: translateX(-50%);
-      display: flex;
-      gap: 10px;
-    `;
-
-    const buttons = [
-      { id: 'btnSphere', label: '粒子球', icon: '◉' },
-      { id: 'btnCenter', label: '粒子中心', icon: '◎' },
-      { id: 'btnStyle', label: '风格切换', icon: '🎨' },
-      { id: 'btnHandTracking', label: '手势追踪', icon: '✋' },
-      { id: 'btnDynamic', label: '动态控制', icon: '⏯' },
-    ];
-
-    buttons.forEach(btn => {
-      const button = document.createElement('button');
-      button.id = btn.id;
-      button.className = 'control-btn';
-      button.style.cssText = `
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 6px;
-        color: #ffffff;
-        padding: 10px 16px;
-        font-size: 14px;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        font-family: inherit;
-      `;
-      button.innerHTML = `<span style="margin-right: 4px;">${btn.icon}</span> ${btn.label}`;
-
-      button.addEventListener('mouseenter', () => {
-        button.style.background = 'rgba(255, 255, 255, 0.2)';
-        button.style.transform = 'translateY(-2px)';
-      });
-
-      button.addEventListener('mouseleave', () => {
-        if (!button.classList.contains('active')) {
-          button.style.background = 'rgba(255, 255, 255, 0.1)';
-        }
-        button.style.transform = 'translateY(0)';
-      });
-
-      button.addEventListener('click', () => this.handleButtonClick(btn.id));
-
-      this.controlPanel!.appendChild(button);
-    });
-
-    this.container.appendChild(this.controlPanel);
+  showMessage(
+    text: string,
+    anchor: { x: number; y: number } = { x: 0.5, y: 0.62 },
+    duration: number = 5200
+  ): void {
+    this.clearMessage();
+    this.message.textContent = text;
+    this.message.style.left = `${anchor.x * 100}%`;
+    this.message.style.top = `${anchor.y * 100}%`;
+    void this.message.offsetWidth;
+    this.message.classList.add('is-visible');
+    this.messageTimer = window.setTimeout(() => this.clearMessage(), duration);
   }
 
-  private createTopButtons(): void {
-    const topButtons = document.createElement('div');
-    topButtons.style.cssText = `
-      position: absolute;
-      top: 20px;
-      right: 20px;
-      display: flex;
-      gap: 10px;
-    `;
-
-    const buttons = [
-      { id: 'btnMouseToggle', icon: '🚫', title: '鼠标交互: 关闭' },
-      { id: 'btnSettings', icon: '⚙️', title: '设置' },
-      { id: 'btnFullscreen', icon: '⛶', title: '全屏' },
-      { id: 'btnHelp', icon: '❓', title: '帮助' },
-    ];
-
-    buttons.forEach(btn => {
-      const button = document.createElement('button');
-      button.id = btn.id;
-      button.title = btn.title;
-      button.style.cssText = `
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 6px;
-        color: #ffffff;
-        width: 40px;
-        height: 40px;
-        font-size: 18px;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      `;
-      button.textContent = btn.icon;
-
-      // 鼠标交互按钮默认关闭（灰色）
-      if (btn.id === 'btnMouseToggle') {
-        button.style.background = 'rgba(150, 150, 150, 0.3)';
-        button.style.border = '1px solid rgba(150, 150, 150, 0.5)';
-      }
-
-      button.addEventListener('mouseenter', () => {
-        button.style.background = 'rgba(255, 255, 255, 0.2)';
-      });
-
-      button.addEventListener('mouseleave', () => {
-        if (!button.classList.contains('active')) {
-          if (btn.id === 'btnMouseToggle') {
-            // 根据当前状态恢复颜色
-            if (this.state.mouseInteraction) {
-              button.style.background = 'rgba(76, 175, 80, 0.3)';
-            } else {
-              button.style.background = 'rgba(150, 150, 150, 0.3)';
-            }
-          } else {
-            button.style.background = 'rgba(255, 255, 255, 0.1)';
-          }
-        }
-      });
-
-      button.addEventListener('click', () => this.handleButtonClick(btn.id));
-
-      topButtons.appendChild(button);
-    });
-
-    this.container.appendChild(topButtons);
-  }
-
-  private handleButtonClick(buttonId: string): void {
-    switch (buttonId) {
-      case 'btnSphere':
-        this.toggleSphere();
-        break;
-      case 'btnCenter':
-        this.centerCamera();
-        break;
-      case 'btnStyle':
-        this.showStylePanel();
-        break;
-      case 'btnHandTracking':
-        this.toggleHandTracking();
-        break;
-      case 'btnDynamic':
-        this.toggleDynamic();
-        break;
-      case 'btnMouseToggle':
-        this.toggleMouseInteraction();
-        break;
-      case 'btnSettings':
-        this.showSettingsPanel();
-        break;
-      case 'btnFullscreen':
-        this.toggleFullscreen();
-        break;
-      case 'btnHelp':
-        this.showHelpPanel();
-        break;
+  clearMessage(): void {
+    if (this.messageTimer !== null) {
+      window.clearTimeout(this.messageTimer);
+      this.messageTimer = null;
     }
+    this.message.classList.remove('is-visible');
   }
 
-  private toggleSphere(): void {
-    const btn = document.getElementById('btnSphere');
-    btn?.classList.toggle('active');
-    const isActive = btn?.classList.contains('active');
-
-    if (isActive) {
-      btn!.style.background = 'rgba(100, 200, 255, 0.3)';
-      btn!.style.border = '1px solid rgba(100, 200, 255, 0.5)';
-    } else {
-      btn!.style.background = 'rgba(255, 255, 255, 0.1)';
-      btn!.style.border = '1px solid rgba(255, 255, 255, 0.2)';
-    }
-
-    this.updateState({ emitterType: isActive ? 'sphere' : 'point' });
+  showInteractionHint(text: string): void {
+    this.interactionHint.textContent = text;
+    this.interactionHint.classList.add('is-visible');
   }
 
-  private centerCamera(): void {
-    window.dispatchEvent(new CustomEvent('centerCamera'));
-    this.toast.show({ type: 'info', message: '相机已对准球心' });
+  hideInteractionHint(): void {
+    this.interactionHint.classList.remove('is-visible');
   }
 
-  private showStylePanel(): void {
-    if (this.stylePanel) {
-      this.stylePanel.remove();
-      this.stylePanel = null;
-      return;
-    }
-
-    this.closeAllPanels();
-
-    this.stylePanel = document.createElement('div');
-    this.stylePanel.className = 'style-panel';
-    this.stylePanel.style.cssText = `
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      background: rgba(20, 20, 30, 0.95);
-      border-radius: 12px;
-      padding: 24px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      z-index: 100;
-      min-width: 320px;
-    `;
-
-    const styles = [
-      { id: 'original', name: '幻方', description: '原始的橙红恒星，经典恒星效果', icon: '🔶', color: 'linear-gradient(135deg, #ffaa44, #ff8833, #ff6622)' },
-      { id: 'aurora', name: '极光', description: '北极光般的流动色彩', icon: '🌌', color: 'linear-gradient(135deg, #33cc77, #3399dd, #66bb33)' },
-      { id: 'stardust', name: '星尘', description: '梦幻般的银河光晕', icon: '✨', color: 'linear-gradient(135deg, #ddeeff, #ccddff, #bbbccc)' },
-      { id: 'inferno', name: '火焰', description: '炽热的火焰粒子效果', icon: '🔥', color: 'linear-gradient(135deg, #ff3300, #ff6600, #ffcc00)' },
-      { id: 'deepsea', name: '深海', description: '深海般的神秘蓝色效果', icon: '🌊', color: 'linear-gradient(135deg, #0066cc, #0099ff, #00ccff)' },
-    ];
-
-    this.stylePanel.innerHTML = `
-      <div style="font-size: 18px; font-weight: 600; margin-bottom: 16px; text-align: center;">选择风格</div>
-      <div style="display: flex; flex-direction: column; gap: 12px;">
-        ${styles.map(style => `
-          <button class="style-btn" data-style="${style.id}" style="
-            width: 100%;
-            height: 70px;
-            border-radius: 8px;
-            background: ${style.color};
-            border: 2px solid transparent;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            display: flex;
-            align-items: center;
-            padding: 0 16px;
-            color: white;
-            text-shadow: 0 1px 2px rgba(0,0,0,0.5);
-          ">
-            <span style="font-size: 28px; margin-right: 12px;">${style.icon}</span>
-            <div style="text-align: left;">
-              <div style="font-size: 14px; font-weight: 600;">${style.name}</div>
-              <div style="font-size: 11px; opacity: 0.9;">${style.description}</div>
-            </div>
-          </button>
-        `).join('')}
-      </div>
-      <button id="closeStylePanel" style="
-        width: 100%;
-        margin-top: 16px;
-        padding: 10px;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 6px;
-        color: white;
-        cursor: pointer;
-        font-size: 14px;
-      ">关闭</button>
-    `;
-
-    this.container.appendChild(this.stylePanel);
-
-    // 绑定事件
-    this.stylePanel.querySelectorAll('.style-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const styleId = btn.getAttribute('data-style');
-        if (styleId) {
-          // 直接设置，立即生效
-          this.styleManager.setStyle(styleId);
-          this.updateState({ currentStyle: styleId });
-          this.toast.show({ type: 'success', message: `风格已切换到${this.styleManager.getStyleName(styleId)}` });
-          this.closeStylePanel();
-        }
-      });
-    });
-
-    document.getElementById('closeStylePanel')?.addEventListener('click', () => {
-      this.closeStylePanel();
-    });
+  showFinale(): void {
+    this.finale.classList.add('is-visible');
   }
 
-  private closeStylePanel(): void {
-    if (this.stylePanel) {
-      this.stylePanel.remove();
-      this.stylePanel = null;
-    }
+  hideFinale(): void {
+    this.finale.classList.remove('is-visible');
   }
 
-  private toggleDynamic(): void {
-    const btn = document.getElementById('btnDynamic');
-    btn?.classList.toggle('active');
-    const isActive = btn?.classList.contains('active');
-
-    if (isActive) {
-      btn!.style.background = 'rgba(100, 200, 255, 0.3)';
-      btn!.style.border = '1px solid rgba(100, 200, 255, 0.5)';
-      this.toast.show({ type: 'info', message: '动画已暂停' });
-    } else {
-      btn!.style.background = 'rgba(255, 255, 255, 0.1)';
-      btn!.style.border = '1px solid rgba(255, 255, 255, 0.2)';
-      this.toast.show({ type: 'info', message: '动画已播放' });
-    }
-
-    window.dispatchEvent(new CustomEvent('togglePause'));
+  resetExperience(): void {
+    this.clearMessage();
+    this.hideInteractionHint();
+    this.hideFinale();
+    this.opening.classList.remove('is-hidden');
   }
 
-  private toggleMouseInteraction(): void {
-    const btn = document.getElementById('btnMouseToggle');
-    const newState = !this.state.mouseInteraction;
-
-    this.updateState({ mouseInteraction: newState });
-
-    if (newState) {
-      btn!.style.background = 'rgba(76, 175, 80, 0.3)';
-      btn!.style.border = '1px solid rgba(76, 175, 80, 0.5)';
-      btn!.title = '鼠标交互: 开启';
-      btn!.textContent = '🖱️';
-      this.toast.show({ type: 'success', message: '鼠标交互已开启' });
-    } else {
-      btn!.style.background = 'rgba(150, 150, 150, 0.3)';
-      btn!.style.border = '1px solid rgba(150, 150, 150, 0.5)';
-      btn!.title = '鼠标交互: 关闭';
-      btn!.textContent = '🚫';
-      this.toast.show({ type: 'info', message: '鼠标交互已关闭' });
-    }
-
-    window.dispatchEvent(new CustomEvent('toggleMouseInteraction', {
-      detail: newState
-    }));
-  }
-
-  private toggleHandTracking(): void {
-    const btn = document.getElementById('btnHandTracking');
-    btn?.classList.toggle('active');
-    const isActive = btn?.classList.contains('active');
-
-    if (isActive) {
-      btn!.style.background = 'rgba(100, 200, 255, 0.3)';
-      btn!.style.border = '1px solid rgba(100, 200, 255, 0.5)';
-    } else {
-      btn!.style.background = 'rgba(255, 255, 255, 0.1)';
-      btn!.style.border = '1px solid rgba(255, 255, 255, 0.2)';
-    }
-
-    // 触发主应用的手势追踪切换
-    window.dispatchEvent(new CustomEvent('toggleHandTracking'));
-  }
-
-  private showSettingsPanel(): void {
-    if (this.settingsPanel) {
-      this.settingsPanel.remove();
-      this.settingsPanel = null;
-      return;
-    }
-
-    this.closeAllPanels();
-
-    this.settingsPanel = document.createElement('div');
-    this.settingsPanel.className = 'settings-panel';
-    this.settingsPanel.style.cssText = `
-      position: absolute;
-      top: 70px;
-      right: 20px;
-      background: rgba(20, 20, 30, 0.95);
-      border-radius: 12px;
-      padding: 20px;
-      width: 280px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      z-index: 100;
-    `;
-
-    this.settingsPanel.innerHTML = `
-      <div style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">设置</div>
-
-      <div style="margin-bottom: 16px;">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-          <span style="font-size: 14px;">粒子数量</span>
-          <span id="particleCountValue" style="font-size: 14px; font-family: monospace;">30,000</span>
-        </div>
-        <input type="range" id="particleCountSlider" min="10000" max="50000" step="1000" value="30000"
-          style="width: 100%; height: 4px; -webkit-appearance: none; background: rgba(255,255,255,0.2); border-radius: 2px; outline: none;">
-      </div>
-
-      <div style="margin-bottom: 16px;">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-          <span style="font-size: 14px;">交互力度</span>
-          <span id="interactionForceValue" style="font-size: 14px; font-family: monospace;">50</span>
-        </div>
-        <input type="range" id="interactionForceSlider" min="10" max="100" step="5" value="50"
-          style="width: 100%; height: 4px; -webkit-appearance: none; background: rgba(255,255,255,0.2); border-radius: 2px; outline: none;">
-      </div>
-
-      <div style="margin-bottom: 16px;">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-          <span style="font-size: 14px;">旋转速度</span>
-          <span id="rotationSpeedValue" style="font-size: 14px; font-family: monospace;">0.5</span>
-        </div>
-        <input type="range" id="rotationSpeedSlider" min="0" max="2" step="0.1" value="0.5"
-          style="width: 100%; height: 4px; -webkit-appearance: none; background: rgba(255,255,255,0.2); border-radius: 2px; outline: none;">
-      </div>
-
-      <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 16px 0;">
-
-      <div style="margin-bottom: 12px;">
-        <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer;">
-          <input type="checkbox" id="autoRotateCheckbox" checked style="accent-color: #2196f3;">
-          自动旋转
-        </label>
-      </div>
-
-      <button id="closeSettings" style="
-        width: 100%;
-        padding: 10px;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 6px;
-        color: white;
-        cursor: pointer;
-        font-size: 14px;
-        margin-top: 8px;
-      ">关闭</button>
-    `;
-
-    this.container.appendChild(this.settingsPanel);
-
-    // 绑定滑块事件
-    this.bindSliderEvents();
-
-    document.getElementById('closeSettings')?.addEventListener('click', () => {
-      this.closeSettingsPanel();
-    });
-  }
-
-  private bindSliderEvents(): void {
-    const particleCountSlider = document.getElementById('particleCountSlider') as HTMLInputElement;
-    const particleCountValue = document.getElementById('particleCountValue');
-
-    particleCountSlider?.addEventListener('input', (e) => {
-      const value = parseInt((e.target as HTMLInputElement).value);
-      particleCountValue!.textContent = value.toLocaleString();
-      this.updateState({ particleCount: value });
-    });
-
-    const interactionForceSlider = document.getElementById('interactionForceSlider') as HTMLInputElement;
-    const interactionForceValue = document.getElementById('interactionForceValue');
-
-    interactionForceSlider?.addEventListener('input', (e) => {
-      const value = parseInt((e.target as HTMLInputElement).value);
-      interactionForceValue!.textContent = value.toString();
-      this.updateState({ interactionForce: value });
-    });
-
-    const rotationSpeedSlider = document.getElementById('rotationSpeedSlider') as HTMLInputElement;
-    const rotationSpeedValue = document.getElementById('rotationSpeedValue');
-
-    rotationSpeedSlider?.addEventListener('input', (e) => {
-      const value = parseFloat((e.target as HTMLInputElement).value);
-      rotationSpeedValue!.textContent = value.toFixed(1);
-      this.updateState({ autoRotateSpeed: value });
-    });
-
-    const autoRotateCheckbox = document.getElementById('autoRotateCheckbox') as HTMLInputElement;
-    autoRotateCheckbox?.addEventListener('change', (e) => {
-      const checked = (e.target as HTMLInputElement).checked;
-      this.updateState({ autoRotate: checked });
-    });
-  }
-
-  private closeSettingsPanel(): void {
-    if (this.settingsPanel) {
-      this.settingsPanel.remove();
-      this.settingsPanel = null;
-    }
-  }
-
-  private showHelpPanel(): void {
-    if (this.helpPanel) {
-      this.helpPanel.remove();
-      this.helpPanel = null;
-      return;
-    }
-
-    this.closeAllPanels();
-
-    this.helpPanel = document.createElement('div');
-    this.helpPanel.className = 'help-panel';
-    this.helpPanel.style.cssText = `
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      background: rgba(20, 20, 30, 0.95);
-      border-radius: 12px;
-      padding: 24px;
-      width: 320px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      z-index: 100;
-    `;
-
-    this.helpPanel.innerHTML = `
-      <div style="font-size: 18px; font-weight: 600; margin-bottom: 16px;">使用帮助</div>
-
-      <div style="margin-bottom: 16px;">
-        <div style="font-size: 14px; font-weight: 600; margin-bottom: 8px;">🖱️ 鼠标操作</div>
-        <ul style="font-size: 13px; color: #ccc; padding-left: 20px; line-height: 1.8;">
-          <li>左键拖拽: 旋转场景</li>
-          <li>右键拖拽: 平移视角</li>
-          <li>滚轮: 缩放</li>
-          <li>左键点击: 与粒子交互</li>
-        </ul>
-      </div>
-
-      <div style="margin-bottom: 16px;">
-        <div style="font-size: 14px; font-weight: 600; margin-bottom: 8px;">📱 触摸操作</div>
-        <ul style="font-size: 13px; color: #ccc; padding-left: 20px; line-height: 1.8;">
-          <li>单指拖拽: 旋转场景</li>
-          <li>双指捏合: 缩放</li>
-          <li>触摸: 与粒子交互</li>
-        </ul>
-      </div>
-
-      <div style="margin-bottom: 16px;">
-        <div style="font-size: 14px; font-weight: 600; margin-bottom: 8px;">⌨️ 键盘快捷键</div>
-        <ul style="font-size: 13px; color: #ccc; padding-left: 20px; line-height: 1.8;">
-          <li>Space: 暂停/播放</li>
-          <li>R: 重置相机</li>
-          <li>F: 全屏切换</li>
-          <li>1-5: 切换风格</li>
-        </ul>
-      </div>
-
-      <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 16px 0;">
-
-      <div style="font-size: 12px; color: #888; text-align: center;">
-        粒子幻境 v1.0<br>
-        创作者: 奇点回响
-      </div>
-
-      <button id="closeHelp" style="
-        width: 100%;
-        padding: 10px;
-        background: rgba(255, 255, 255, 0.1);
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        border-radius: 6px;
-        color: white;
-        cursor: pointer;
-        font-size: 14px;
-        margin-top: 16px;
-      ">关闭</button>
-    `;
-
-    this.container.appendChild(this.helpPanel);
-
-    document.getElementById('closeHelp')?.addEventListener('click', () => {
-      this.closeHelpPanel();
-    });
-  }
-
-  private closeHelpPanel(): void {
-    if (this.helpPanel) {
-      this.helpPanel.remove();
-      this.helpPanel = null;
-    }
-  }
-
-  private closeAllPanels(): void {
-    this.closeStylePanel();
-    this.closeSettingsPanel();
-    this.closeHelpPanel();
-  }
-
-  private toggleFullscreen(): void {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen();
-      this.toast.show({ type: 'info', message: '已进入全屏模式' });
-    } else {
-      document.exitFullscreen();
-      this.toast.show({ type: 'info', message: '已退出全屏模式' });
-    }
-  }
-
-  private updateState(partial: Partial<AppState>): void {
-    this.state = { ...this.state, ...partial };
-    if (this.onStateChange) {
-      this.onStateChange(partial);
-    }
-  }
-
-  updateFPS(fps: number): void {
-    const fpsElement = document.getElementById('fps');
-    if (fpsElement) {
-      fpsElement.textContent = fps.toString();
-    }
-  }
-
-  setOnStateChange(callback: (state: Partial<AppState>) => void): void {
-    this.onStateChange = callback;
-  }
-
-  getState(): AppState {
-    return { ...this.state };
-  }
-
-  showToast(options: { type: 'success' | 'error' | 'info' | 'warning'; message: string }): void {
-    this.toast.show(options);
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.updateSoundButton();
   }
 
   dispose(): void {
-    this.closeAllPanels();
-    this.toast.dispose();
+    this.clearMessage();
+    this.opening.remove();
+    this.message.remove();
+    this.interactionHint.remove();
+    this.finale.remove();
+    this.soundButton.remove();
+    this.styleElement.remove();
+  }
+
+  private createOpening(): HTMLDivElement {
+    const opening = document.createElement('div');
+    opening.className = 'meteor-opening';
+    opening.innerHTML = `
+      <div class="meteor-opening-content">
+        <div class="meteor-kicker">A PRIVATE METEOR SHOWER</div>
+        <h1>${this.config.openingLine}</h1>
+        <div class="meteor-recipient">FOR ${this.config.recipientName}</div>
+        <button class="meteor-star-button" type="button" aria-label="打开这场流星雨" title="打开这场流星雨">
+          <span aria-hidden="true">✦</span>
+        </button>
+        <div class="meteor-opening-hint">${this.config.openingHint}</div>
+      </div>
+    `;
+    opening.querySelector('.meteor-star-button')?.addEventListener('click', () => {
+      void this.callbacks?.onOpen();
+    });
+    this.container.appendChild(opening);
+    return opening;
+  }
+
+  private createMessage(): HTMLDivElement {
+    const message = document.createElement('div');
+    message.className = 'meteor-message';
+    message.setAttribute('aria-live', 'polite');
+    this.container.appendChild(message);
+    return message;
+  }
+
+  private createInteractionHint(): HTMLDivElement {
+    const hint = document.createElement('div');
+    hint.className = 'meteor-interaction-hint';
+    this.container.appendChild(hint);
+    return hint;
+  }
+
+  private createFinale(): HTMLDivElement {
+    const finale = document.createElement('div');
+    finale.className = 'meteor-finale';
+    finale.innerHTML = `
+      <div class="meteor-finale-content">
+        <div class="meteor-finale-title">${this.config.birthdayTitle}</div>
+        <div class="meteor-letter">${this.config.finale.letter}</div>
+        <div class="meteor-signoff">${this.config.finale.signOff}</div>
+        <button class="meteor-replay-button" type="button">
+          <span aria-hidden="true">↻</span>
+          <span>${this.config.finale.replayLabel}</span>
+        </button>
+      </div>
+    `;
+    finale.querySelector('.meteor-replay-button')?.addEventListener('click', () => {
+      this.callbacks?.onReplay();
+    });
+    this.container.appendChild(finale);
+    return finale;
+  }
+
+  private createSoundButton(): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.className = 'meteor-sound-button';
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      this.muted = !this.muted;
+      this.updateSoundButton();
+      this.callbacks?.onSoundChange(this.muted);
+    });
+    this.container.appendChild(button);
+    return button;
+  }
+
+  private updateSoundButton(): void {
+    this.soundButton.textContent = this.muted ? '×' : '♪';
+    this.soundButton.title = this.muted ? '开启声音' : '关闭声音';
+    this.soundButton.setAttribute('aria-label', this.soundButton.title);
+    this.soundButton.classList.toggle('is-muted', this.muted);
+  }
+
+  private createStyles(): string {
+    return `
+      .meteor-opening,
+      .meteor-message,
+      .meteor-interaction-hint,
+      .meteor-finale,
+      .meteor-sound-button {
+        font-family: "Noto Serif SC", "Songti SC", "Microsoft YaHei", serif;
+      }
+
+      .meteor-opening {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        display: grid;
+        place-items: center;
+        padding: 28px;
+        background: rgba(3, 5, 13, 0.42);
+        color: #f5ead5;
+        text-align: center;
+        pointer-events: auto;
+        transition: opacity 1.6s ease, visibility 1.6s ease;
+      }
+
+      .meteor-opening.is-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      .meteor-opening-content {
+        width: min(760px, 100%);
+        transform: translateY(-2vh);
+      }
+
+      .meteor-kicker,
+      .meteor-recipient {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 11px;
+        color: rgba(216, 226, 236, 0.58);
+        letter-spacing: 0;
+      }
+
+      .meteor-opening h1 {
+        margin: 18px 0 15px;
+        font-size: 52px;
+        font-weight: 500;
+        line-height: 1.36;
+        letter-spacing: 0;
+        color: #f4e8cf;
+        text-shadow: 0 0 34px rgba(174, 197, 216, 0.16);
+      }
+
+      .meteor-star-button {
+        position: relative;
+        width: 74px;
+        height: 74px;
+        margin: 34px auto 16px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: #f2d6a2;
+        cursor: pointer;
+        pointer-events: auto;
+        font-size: 34px;
+        line-height: 1;
+        filter: drop-shadow(0 0 14px rgba(242, 214, 162, 0.54));
+        animation: meteorStarBreath 2.8s ease-in-out infinite;
+      }
+
+      .meteor-star-button::before {
+        content: '';
+        position: absolute;
+        inset: 7px;
+        border: 1px solid rgba(242, 214, 162, 0.2);
+        border-radius: 50%;
+        transform: scale(0.78);
+        transition: transform 0.5s ease, border-color 0.5s ease;
+      }
+
+      .meteor-star-button:hover::before,
+      .meteor-star-button:focus-visible::before {
+        transform: scale(1);
+        border-color: rgba(242, 214, 162, 0.46);
+      }
+
+      .meteor-star-button:focus-visible,
+      .meteor-replay-button:focus-visible,
+      .meteor-sound-button:focus-visible {
+        outline: 1px solid rgba(242, 214, 162, 0.76);
+        outline-offset: 5px;
+      }
+
+      .meteor-opening-hint {
+        font-size: 13px;
+        line-height: 1.7;
+        color: rgba(226, 230, 232, 0.52);
+      }
+
+      .meteor-message {
+        position: absolute;
+        z-index: 10;
+        width: min(430px, calc(100vw - 48px));
+        transform: translate(-50%, -50%) translateY(14px);
+        color: rgba(246, 238, 223, 0.94);
+        font-size: 19px;
+        font-weight: 400;
+        line-height: 1.85;
+        text-align: center;
+        text-shadow: 0 2px 22px rgba(0, 0, 0, 0.7), 0 0 18px rgba(174, 197, 216, 0.12);
+        opacity: 0;
+        transition: opacity 1.2s ease, transform 1.2s ease;
+        pointer-events: none;
+      }
+
+      .meteor-message.is-visible {
+        opacity: 1;
+        transform: translate(-50%, -50%) translateY(0);
+      }
+
+      .meteor-interaction-hint {
+        position: absolute;
+        left: 50%;
+        bottom: 10%;
+        z-index: 11;
+        width: min(520px, calc(100vw - 48px));
+        transform: translate(-50%, 12px);
+        color: rgba(218, 227, 235, 0.62);
+        font-size: 14px;
+        line-height: 1.7;
+        text-align: center;
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.78);
+        opacity: 0;
+        transition: opacity 1.2s ease, transform 1.2s ease;
+        pointer-events: none;
+      }
+
+      .meteor-interaction-hint.is-visible {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      .meteor-finale {
+        position: absolute;
+        inset: 0;
+        z-index: 14;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        padding: 0 24px 5vh;
+        background: linear-gradient(to bottom, transparent 42%, rgba(3, 5, 13, 0.36) 70%, rgba(3, 5, 13, 0.72));
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity 2s ease, visibility 2s ease;
+        pointer-events: none;
+      }
+
+      .meteor-finale.is-visible {
+        opacity: 1;
+        visibility: visible;
+      }
+
+      .meteor-finale-content {
+        width: min(760px, 100%);
+        color: #f3ead8;
+        text-align: center;
+        text-shadow: 0 2px 20px rgba(0, 0, 0, 0.76);
+      }
+
+      .meteor-finale-title {
+        margin-bottom: 12px;
+        color: #f2d6a2;
+        font-size: 22px;
+        font-weight: 500;
+      }
+
+      .meteor-letter {
+        font-size: 15px;
+        line-height: 1.9;
+        color: rgba(243, 234, 216, 0.86);
+      }
+
+      .meteor-signoff {
+        margin-top: 13px;
+        font-size: 12px;
+        line-height: 1.7;
+        color: rgba(198, 211, 223, 0.58);
+      }
+
+      .meteor-replay-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 38px;
+        margin-top: 19px;
+        padding: 0 15px;
+        border: 1px solid rgba(242, 214, 162, 0.2);
+        border-radius: 6px;
+        background: rgba(8, 12, 22, 0.34);
+        color: rgba(243, 234, 216, 0.7);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        pointer-events: auto;
+        backdrop-filter: blur(10px);
+        transition: color 0.3s ease, border-color 0.3s ease, background 0.3s ease;
+      }
+
+      .meteor-replay-button:hover {
+        color: #f3ead8;
+        border-color: rgba(242, 214, 162, 0.42);
+        background: rgba(242, 214, 162, 0.08);
+      }
+
+      .meteor-sound-button {
+        position: absolute;
+        top: 20px;
+        right: 20px;
+        z-index: 30;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        border: 1px solid rgba(221, 229, 235, 0.12);
+        border-radius: 50%;
+        background: rgba(6, 9, 17, 0.2);
+        color: rgba(233, 237, 238, 0.7);
+        font: 18px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        cursor: pointer;
+        pointer-events: auto;
+        backdrop-filter: blur(10px);
+        transition: color 0.3s ease, border-color 0.3s ease, background 0.3s ease;
+      }
+
+      .meteor-sound-button:hover {
+        color: #f2d6a2;
+        border-color: rgba(242, 214, 162, 0.34);
+        background: rgba(242, 214, 162, 0.06);
+      }
+
+      .meteor-sound-button.is-muted {
+        color: rgba(221, 229, 235, 0.4);
+      }
+
+      @keyframes meteorStarBreath {
+        0%, 100% { transform: scale(0.94); opacity: 0.72; }
+        50% { transform: scale(1.06); opacity: 1; }
+      }
+
+      @media (max-width: 720px) {
+        .meteor-opening {
+          padding: 22px;
+        }
+
+        .meteor-opening h1 {
+          margin-top: 16px;
+          margin-right: auto;
+          margin-left: auto;
+          max-width: 330px;
+          padding: 0 8px;
+          font-size: 30px;
+          line-height: 1.45;
+          overflow-wrap: anywhere;
+          word-break: break-all;
+        }
+
+        .meteor-star-button {
+          margin-top: 28px;
+        }
+
+        .meteor-message {
+          left: 50% !important;
+          top: auto !important;
+          bottom: 21%;
+          transform: translate(-50%, 14px);
+          font-size: 17px;
+          line-height: 1.8;
+        }
+
+        .meteor-message.is-visible {
+          transform: translate(-50%, 0);
+        }
+
+        .meteor-finale {
+          padding: 0 20px 4vh;
+        }
+
+        .meteor-finale-title {
+          font-size: 19px;
+        }
+
+        .meteor-letter {
+          font-size: 13px;
+          line-height: 1.75;
+        }
+
+        .meteor-signoff {
+          margin-top: 9px;
+          font-size: 11px;
+        }
+
+        .meteor-replay-button {
+          margin-top: 13px;
+        }
+
+        .meteor-sound-button {
+          top: 14px;
+          right: 14px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .meteor-star-button {
+          animation: none;
+        }
+
+        .meteor-opening,
+        .meteor-message,
+        .meteor-interaction-hint,
+        .meteor-finale {
+          transition-duration: 0.3s;
+        }
+      }
+    `;
   }
 }

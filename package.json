@@ -1,7 +1,7 @@
 {
   "name": "particle-dreamscape",
   "version": "1.0.0",
-  "description": "粒子幻境 - 3D 粒子交互系统",
+  "description": "星光生日礼物 - 3D 粒子祝福页面",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,8 @@
     "particles",
     "threejs",
     "webgl",
-    "interactive"
+    "birthday",
+    "gift"
   ],
   "author": "",
   "license": "ISC",

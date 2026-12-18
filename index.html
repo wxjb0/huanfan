@@ -2,8 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>粒子幻境 - Particle Dreamscape</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#03050d">
+  <meta name="description" content="一场只为你落下的私人流星雨">
+  <title>送给你的流星雨</title>
   <style>
     * {
       margin: 0;
@@ -11,146 +13,151 @@
       box-sizing: border-box;
     }
 
-    html, body {
+    html,
+    body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #000000;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #ffffff;
+      background: #03050d;
+      color: #f3ead8;
+      font-family: "Noto Serif SC", "Songti SC", "Microsoft YaHei", serif;
+    }
+
+    button,
+    canvas {
+      -webkit-tap-highlight-color: transparent;
     }
 
     #app {
+      position: relative;
       width: 100%;
       height: 100%;
-      position: relative;
+      isolation: isolate;
     }
 
-    /* 3D Canvas */
     #canvas {
       position: absolute;
-      top: 0;
-      left: 0;
+      inset: 0;
+      z-index: 0;
+      display: block;
       width: 100%;
       height: 100%;
-      z-index: 0;
     }
 
-    /* UI Layer */
     #ui {
       position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
+      inset: 0;
       z-index: 10;
+      overflow: hidden;
       pointer-events: none;
     }
 
-    #ui > * {
-      pointer-events: auto;
-    }
-
-    /* 加载动画 */
     .loading-screen {
       position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: #000000;
+      inset: 0;
+      z-index: 9999;
       display: flex;
       flex-direction: column;
-      justify-content: center;
       align-items: center;
-      z-index: 9999;
-      transition: opacity 0.5s ease-out;
+      justify-content: center;
+      background: #03050d;
+      color: #f2d6a2;
+      transition: opacity 0.8s ease, visibility 0.8s ease;
     }
 
     .loading-screen.hidden {
       opacity: 0;
+      visibility: hidden;
       pointer-events: none;
     }
 
     .loading-spinner {
-      width: 80px;
-      height: 80px;
       position: relative;
-      margin-bottom: 24px;
+      width: 62px;
+      height: 62px;
+      margin-bottom: 25px;
     }
 
     .loading-spinner::before,
     .loading-spinner::after {
       content: '';
       position: absolute;
-      width: 12px;
-      height: 12px;
-      background: #ffffff;
+      inset: 50%;
       border-radius: 50%;
-      animation: spin 1.5s infinite ease-in-out;
+      transform: translate(-50%, -50%);
     }
 
     .loading-spinner::before {
-      top: 0;
-      left: 50%;
-      transform: translateX(-50%);
-      animation-delay: 0s;
+      width: 7px;
+      height: 7px;
+      background: #f2d6a2;
+      box-shadow: 0 0 18px rgba(242, 214, 162, 0.76);
+      animation: loadingStar 1.9s ease-in-out infinite;
     }
 
     .loading-spinner::after {
-      bottom: 0;
-      left: 50%;
-      transform: translateX(-50%);
-      animation-delay: 0.5s;
-    }
-
-    @keyframes spin {
-      0%, 100% { transform: translateX(-50%) scale(1); opacity: 1; }
-      50% { transform: translateX(-50%) scale(0.5); opacity: 0.5; }
+      width: 45px;
+      height: 45px;
+      border: 1px solid rgba(174, 197, 216, 0.18);
+      animation: loadingOrbit 6s linear infinite;
     }
 
     .loading-title {
-      font-size: 24px;
-      font-weight: 600;
-      color: #ffffff;
       margin-bottom: 16px;
+      color: #f3ead8;
+      font-size: 20px;
+      font-weight: 500;
+      letter-spacing: 0;
     }
 
     .loading-progress {
-      width: 200px;
-      height: 4px;
-      background: rgba(255, 255, 255, 0.2);
-      border-radius: 2px;
+      width: 210px;
+      height: 2px;
       overflow: hidden;
+      background: rgba(216, 226, 236, 0.1);
     }
 
     .loading-progress-bar {
+      width: 0;
       height: 100%;
-      background: linear-gradient(90deg, #0066ff, #00ccff);
-      border-radius: 2px;
-      transition: width 0.3s ease-out;
-      width: 0%;
+      background: linear-gradient(90deg, #7896ad, #f2d6a2);
+      transition: width 0.35s ease-out;
     }
 
     .loading-status {
-      margin-top: 12px;
-      font-size: 14px;
-      color: #aaaaaa;
+      margin-top: 13px;
+      color: rgba(216, 226, 236, 0.5);
+      font-size: 12px;
+    }
+
+    @keyframes loadingStar {
+      0%, 100% { opacity: 0.55; transform: translate(-50%, -50%) scale(0.8); }
+      50% { opacity: 1; transform: translate(-50%, -50%) scale(1.3); }
+    }
+
+    @keyframes loadingOrbit {
+      from { transform: translate(-50%, -50%) rotate(0deg); }
+      to { transform: translate(-50%, -50%) rotate(360deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .loading-spinner::before,
+      .loading-spinner::after {
+        animation: none;
+      }
     }
   </style>
 </head>
 <body>
-  <!-- 加载动画 -->
   <div id="loading" class="loading-screen">
-    <div class="loading-spinner"></div>
-    <div class="loading-title">粒子幻境</div>
+    <div class="loading-spinner" aria-hidden="true"></div>
+    <div class="loading-title">一场私人流星雨</div>
     <div class="loading-progress">
       <div id="loadingBar" class="loading-progress-bar"></div>
     </div>
-    <div id="loadingStatus" class="loading-status">初始化中...</div>
+    <div id="loadingStatus" class="loading-status">正在整理今晚的星光...</div>
   </div>
 
-  <!-- 主应用 -->
   <div id="app">
     <canvas id="canvas"></canvas>
     <div id="ui"></div>

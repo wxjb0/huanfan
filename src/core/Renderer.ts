@@ -7,7 +7,6 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
 
-    // 创建渲染器
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -15,17 +14,15 @@ export class Renderer {
       powerPreference: 'high-performance',
     });
 
-    // 配置渲染器
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(0x000000, 1);
     this.renderer.sortObjects = true;
 
-    // Enable ACES Filmic tone mapping to compress HDR values
+    // 使用 ACES 色调映射压缩高亮，让粒子辉光更柔和。
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
 
-    // 处理窗口大小变化
     this.handleResize();
   }
 

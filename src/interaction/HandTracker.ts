@@ -1,5 +1,5 @@
 export interface HandLandmark {
-  x: number; // 0-1, normalized
+  x: number; // 归一化横坐标，范围 0-1。
   y: number;
   z: number;
 }
@@ -12,7 +12,7 @@ export interface HandTrackingResult {
   isGrabbing: boolean;
 }
 
-// MediaPipe Hands loaded from CDN
+// MediaPipe Hands 通过 CDN 动态加载。
 declare const Hands: any;
 declare const Camera: any;
 
@@ -35,15 +35,13 @@ export class HandTracker {
 
   async start(canvasElement?: HTMLCanvasElement): Promise<boolean> {
     try {
-      // Load MediaPipe Hands from CDN
       await this.loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js');
       await this.loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js');
 
-      // Create Hands instance
       this.hands = new (window as any).Hands({
         locateFile: (file: string) => {
           return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
-        }
+        },
       });
 
       this.hands.setOptions({
@@ -55,9 +53,8 @@ export class HandTracker {
 
       this.hands.onResults((results: any) => this.onResults(results));
 
-      // Get camera stream
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480, facingMode: 'user' }
+        video: { width: 640, height: 480, facingMode: 'user' },
       });
 
       this.videoElement.srcObject = stream;
@@ -68,7 +65,6 @@ export class HandTracker {
         this.canvasCtx = canvasElement.getContext('2d');
       }
 
-      // Create Camera instance
       this.camera = new (window as any).Camera(this.videoElement, {
         onFrame: async () => {
           if (this.isRunning && this.hands) {
@@ -84,7 +80,7 @@ export class HandTracker {
 
       return true;
     } catch (error) {
-      console.error('Failed to start hand tracking:', error);
+      console.error('启动手势追踪失败：', error);
       return false;
     }
   }
@@ -137,7 +133,6 @@ export class HandTracker {
       const palmCenter = handLandmarks[0];
       const indexFingerTip = handLandmarks[8];
 
-      // Grab detection
       const thumbTip = handLandmarks[4];
       const indexTip = handLandmarks[8];
       const distance = Math.sqrt(
@@ -176,9 +171,9 @@ export class HandTracker {
         ctx.lineWidth = 2;
 
         const connections = [
-          [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
-          [0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],
-          [0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17],
+          [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
+          [0, 9], [9, 10], [10, 11], [11, 12], [0, 13], [13, 14], [14, 15], [15, 16],
+          [0, 17], [17, 18], [18, 19], [19, 20], [5, 9], [9, 13], [13, 17],
         ];
 
         for (const [i, j] of connections) {

@@ -32,21 +32,18 @@ export class OrbitalCamera {
 
     this.updateCameraPosition();
 
-    // 监听窗口大小变化
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
     });
   }
 
-  // 旋转
   rotate(deltaTheta: number, deltaPhi: number): void {
     this.theta += deltaTheta;
     this.phi = Math.max(this.minPhi, Math.min(this.maxPhi, this.phi + deltaPhi));
     this.updateCameraPosition();
   }
 
-  // 缩放
   zoom(deltaRadius: number): void {
     this.radius = Math.max(this.minRadius, Math.min(this.maxRadius, this.radius + deltaRadius));
     this.updateCameraPosition();
@@ -79,7 +76,6 @@ export class OrbitalCamera {
     this.updateCameraPosition();
   }
 
-  // 更新相机位置
   private updateCameraPosition(): void {
     this.camera.position.x = this.target.x + this.radius * Math.sin(this.phi) * Math.cos(this.theta);
     this.camera.position.y = this.target.y + this.radius * Math.cos(this.phi);
@@ -88,14 +84,12 @@ export class OrbitalCamera {
     this.camera.lookAt(this.target);
   }
 
-  // 自动旋转
   autoRotate(deltaTime: number): void {
     if (this.autoRotateEnabled) {
       this.rotate(this.autoRotateSpeed * deltaTime * 0.1, 0);
     }
   }
 
-  // 设置自动旋转
   setAutoRotate(enabled: boolean, speed?: number): void {
     this.autoRotateEnabled = enabled;
     if (speed !== undefined) {
@@ -103,34 +97,31 @@ export class OrbitalCamera {
     }
   }
 
-  // 平滑过渡到目标位置
   animateTo(targetRadius: number, targetTheta: number, targetPhi: number, duration: number): void {
     new TWEEN.Tween({
       radius: this.radius,
       theta: this.theta,
-      phi: this.phi
+      phi: this.phi,
     })
-    .to({
-      radius: targetRadius,
-      theta: targetTheta,
-      phi: targetPhi
-    }, duration)
-    .easing(TWEEN.Easing.Cubic.InOut)
-    .onUpdate((obj: any) => {
-      this.radius = obj.radius;
-      this.theta = obj.theta;
-      this.phi = obj.phi;
-      this.updateCameraPosition();
-    })
-    .start();
+      .to({
+        radius: targetRadius,
+        theta: targetTheta,
+        phi: targetPhi,
+      }, duration)
+      .easing(TWEEN.Easing.Cubic.InOut)
+      .onUpdate((obj: { radius: number; theta: number; phi: number }) => {
+        this.radius = obj.radius;
+        this.theta = obj.theta;
+        this.phi = obj.phi;
+        this.updateCameraPosition();
+      })
+      .start();
   }
 
-  // 重置相机
   reset(): void {
     this.animateTo(50, 0, Math.PI / 4, 800);
   }
 
-  // 对准目标
   lookAtTarget(target: THREE.Vector3): void {
     this.target.copy(target);
     this.updateCameraPosition();

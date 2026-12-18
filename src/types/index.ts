@@ -9,7 +9,7 @@ export interface ParticleData {
   sizes: Float32Array;
   lifetimes: Float32Array;
   ages: Float32Array;
-  ageRatios: Float32Array;  // age/lifetime，用于着色器淡入淡出
+  ageRatios: Float32Array;
   targetPositions: Float32Array;
 }
 
@@ -76,7 +76,7 @@ export interface AppState {
   mouseInteraction: boolean;
 }
 
-// Toast 选项
+// 提示消息选项
 export interface ToastOptions {
   type: 'success' | 'error' | 'info' | 'warning';
   message: string;

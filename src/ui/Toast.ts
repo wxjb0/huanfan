@@ -30,17 +30,20 @@ export class ToastManager {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 12px 20px;
-      background: rgba(20, 20, 30, 0.95);
+      max-width: calc(100vw - 32px);
+      padding: 12px 18px;
+      background: rgba(9, 10, 22, 0.88);
+      border: 1px solid rgba(255, 244, 219, 0.18);
       border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-      color: #ffffff;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+      color: #fff4db;
       font-size: 14px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       pointer-events: auto;
       opacity: 0;
       transform: translateY(20px);
       transition: all 0.3s ease;
+      backdrop-filter: blur(14px);
     `;
 
     const icon = document.createElement('span');
@@ -48,6 +51,7 @@ export class ToastManager {
     icon.style.cssText = `
       font-size: 16px;
       color: ${this.getIconColor(options.type)};
+      line-height: 1;
     `;
     icon.textContent = this.getIcon(options.type);
 
@@ -58,7 +62,6 @@ export class ToastManager {
     toast.appendChild(icon);
     toast.appendChild(message);
 
-    // 限制数量
     if (this.toasts.length >= this.maxToasts) {
       const oldest = this.toasts.shift();
       if (oldest) {
@@ -71,13 +74,11 @@ export class ToastManager {
     this.container.appendChild(toast);
     this.toasts.push(toast);
 
-    // 动画
     requestAnimationFrame(() => {
       toast.style.opacity = '1';
       toast.style.transform = 'translateY(0)';
     });
 
-    // 自动消失
     setTimeout(() => {
       toast.style.opacity = '0';
       toast.style.transform = 'translateY(20px)';
@@ -85,9 +86,8 @@ export class ToastManager {
         toast.remove();
         this.toasts = this.toasts.filter(t => t !== toast);
       }, 300);
-    }, options.duration || 2000);
+    }, options.duration || 2400);
 
-    // 点击关闭
     toast.addEventListener('click', () => {
       toast.style.opacity = '0';
       toast.style.transform = 'translateY(20px)';
@@ -101,21 +101,21 @@ export class ToastManager {
   private getIcon(type: string): string {
     const icons: Record<string, string> = {
       success: '✓',
-      error: '✗',
-      info: 'ℹ',
-      warning: '⚠'
+      error: '!',
+      info: 'i',
+      warning: '!',
     };
-    return icons[type] || 'ℹ';
+    return icons[type] || 'i';
   }
 
   private getIconColor(type: string): string {
     const colors: Record<string, string> = {
-      success: '#4caf50',
-      error: '#f44336',
-      info: '#2196f3',
-      warning: '#ff9800'
+      success: '#9af7c8',
+      error: '#ff8f8f',
+      info: '#88d8ff',
+      warning: '#ffd58a',
     };
-    return colors[type] || '#2196f3';
+    return colors[type] || '#88d8ff';
   }
 
   dispose(): void {

@@ -6,13 +6,13 @@ const MAX_RADIUS = 40;
 const RING_SEGMENTS = 128;
 const SPAWN_STAGGER = 0.15;
 const RINGS_PER_INTERACTION = 3;
-const INITIAL_ALPHA = 0.8;
+const INITIAL_ALPHA = 0.62;
 
-// 光环颜色映射
+// 交互涟漪颜色映射
 const RIPPLE_COLORS: Record<string, THREE.Color> = {
-  attract: new THREE.Color(0.3, 0.5, 1.0),
-  repel: new THREE.Color(1.0, 0.4, 0.2),
-  flow: new THREE.Color(0.3, 1.0, 0.5),
+  attract: new THREE.Color(0.42, 0.58, 0.72),
+  repel: new THREE.Color(0.86, 0.58, 0.48),
+  flow: new THREE.Color(0.52, 0.72, 0.68),
 };
 
 interface RingState {
@@ -29,7 +29,6 @@ const VERTEX_SHADER = `
 
   void main() {
     vUv = uv;
-    // 将单位圆环缩放到实际半径
     vec3 scaled = vec3(position.xy * uRadius, 0.0);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(scaled, 1.0);
   }
@@ -41,15 +40,12 @@ const FRAGMENT_SHADER = `
   varying vec2 vUv;
 
   void main() {
-    // RingGeometry UV: 0 = 内径, 1 = 外径
-    // 边缘发光：两端亮，中间透明
     float edgeDist = min(vUv.x, 1.0 - vUv.x);
     float glow = smoothstep(0.0, 0.3, edgeDist) * (1.0 - smoothstep(0.3, 0.5, edgeDist));
-    // 外缘更亮
-    float rim = smoothstep(0.7, 1.0, vUv.x) * 0.6;
+    float rim = smoothstep(0.7, 1.0, vUv.x) * 0.42;
 
     float alpha = (glow + rim) * uAlpha;
-    gl_FragColor = vec4(uColor * (1.0 + rim * 0.5), alpha);
+    gl_FragColor = vec4(uColor * (1.0 + rim * 0.38), alpha);
   }
 `;
 
@@ -67,10 +63,8 @@ export class EnergyFieldEffect {
     this.group = new THREE.Group();
     scene.add(this.group);
 
-    // 共享几何体：单位圆环（内径 0.95，外径 1.05）
     this.sharedGeometry = new THREE.RingGeometry(0.95, 1.05, RING_SEGMENTS);
 
-    // 预创建所有光环
     for (let i = 0; i < MAX_RINGS; i++) {
       const material = new THREE.ShaderMaterial({
         vertexShader: VERTEX_SHADER,
@@ -102,9 +96,6 @@ export class EnergyFieldEffect {
     }
   }
 
-  /**
-   * 触发涟漪效果
-   */
   trigger(position: THREE.Vector3, type: 'attract' | 'repel' | 'flow'): void {
     this.lastInteractionPos.copy(position);
     this.lastInteractionType = type;
@@ -112,11 +103,7 @@ export class EnergyFieldEffect {
     this.staggerTimer = 0;
   }
 
-  /**
-   * 每帧更新
-   */
   update(deltaTime: number, camera: THREE.PerspectiveCamera): void {
-    // 处理交错生成
     if (this.pendingRings > 0) {
       this.staggerTimer -= deltaTime;
       if (this.staggerTimer <= 0) {
@@ -126,13 +113,11 @@ export class EnergyFieldEffect {
       }
     }
 
-    // 更新所有活跃光环
     for (let i = 0; i < MAX_RINGS; i++) {
       const state = this.ringStates[i];
       const mesh = this.rings[i];
       if (!state.active) continue;
 
-      // 扩张
       state.radius += EXPANSION_SPEED * deltaTime;
       state.alpha = INITIAL_ALPHA * (1 - state.radius / MAX_RADIUS);
 
@@ -142,31 +127,21 @@ export class EnergyFieldEffect {
         continue;
       }
 
-      // 更新 uniform
       const mat = mesh.material as THREE.ShaderMaterial;
       mat.uniforms.uRadius.value = state.radius;
       mat.uniforms.uAlpha.value = state.alpha;
 
-      // 始终面向摄像机
       mesh.lookAt(camera.position);
     }
   }
 
-  /**
-   * 获取一个空闲光环槽位
-   */
   private acquireRing(): number {
-    // 找空闲的
     for (let i = 0; i < MAX_RINGS; i++) {
       if (!this.ringStates[i].active) return i;
     }
-    // 回收最早的
     return 0;
   }
 
-  /**
-   * 生成一个新光环
-   */
   private spawnRing(position: THREE.Vector3, type: 'attract' | 'repel' | 'flow'): void {
     const idx = this.acquireRing();
     const state = this.ringStates[idx];
