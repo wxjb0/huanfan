@@ -1,4 +1,9 @@
-import { Vector2 } from 'three';
+import { MathUtils, Vector2 } from 'three';
+
+interface StarTrailPoint {
+  position: Vector2;
+  speed: number;
+}
 
 function screenPoint(x: number, y: number): Vector2 {
   return new Vector2(
@@ -12,11 +17,15 @@ export function bindStarGesture(
   target: HTMLElement,
   signal: AbortSignal,
   onRelease: (x: number, y: number) => void,
-  onDraw?: (points: Vector2[]) => void
+  onDraw?: (points: StarTrailPoint[]) => void
 ): void {
   let pointer: number | null = null;
-  let points: Vector2[] = [];
-  let startX = 0, startY = 0;
+  let points: StarTrailPoint[] = [];
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let lastAt = 0;
   let dragged = false;
   const cancel = () => {
     if (pointer === null) return;
@@ -29,9 +38,18 @@ export function bindStarGesture(
     dragged ||= Math.hypot(event.clientX - startX, event.clientY - startY) >= 7;
     if (!dragged || !onDraw) return;
     const next = screenPoint(event.clientX, event.clientY);
-    if (next.distanceToSquared(points[points.length - 1]) < 0.00005) return;
+    const previous = points[points.length - 1];
+    const distance = Math.hypot(event.clientX - lastX, event.clientY - lastY);
+    if (distance < 2.5 || next.equals(previous.position)) return;
+
+    // 用屏幕像素和事件时间估算速度，让不同帧率下的手感接近。
+    const interval = MathUtils.clamp(event.timeStamp - lastAt, 8, 64);
+    const speed = MathUtils.clamp((distance / interval - 0.15) / 1.2, 0, 1);
+    lastX = event.clientX;
+    lastY = event.clientY;
+    lastAt = event.timeStamp;
     if (points.length >= 256) points = points.filter((_, index) => index % 2 === 0);
-    points.push(next);
+    points.push({ position: next, speed: MathUtils.lerp(previous.speed, speed, 0.7) });
     onDraw(points);
   };
   window.addEventListener('pointerdown', event => {
@@ -42,8 +60,11 @@ export function bindStarGesture(
     pointer = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
+    lastX = startX;
+    lastY = startY;
+    lastAt = event.timeStamp;
     dragged = false;
-    points = [screenPoint(startX, startY)];
+    points = [{ position: screenPoint(startX, startY), speed: 0 }];
     target.setPointerCapture(pointer);
     onDraw?.(points);
   }, { signal });
@@ -63,10 +84,17 @@ export function bindStarGesture(
 }
 
 export class GiftStarTrails {
-  readonly paths: Vector2[][] = [];
   private readonly canvas = document.createElement('canvas');
   private readonly ctx = this.canvas.getContext('2d')!;
-  private preview: Vector2[] = [];
+  private readonly trails: StarTrailPoint[][] = [];
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private preview: StarTrailPoint[] = [];
+  private lastDrawAt = 0;
+  private frame = 0;
+
+  get paths(): Vector2[][] {
+    return this.trails.map(trail => trail.map(point => point.position));
+  }
 
   constructor() {
     this.canvas.className = 'gift-star-trails';
@@ -85,40 +113,55 @@ export class GiftStarTrails {
     this.paint();
   };
 
-  draw = (points: Vector2[]): void => {
+  draw = (points: StarTrailPoint[]): void => {
     this.preview = points;
+    this.lastDrawAt = performance.now();
     this.paint();
+    if (!points.length || this.reducedMotion.matches) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    } else if (!this.frame) {
+      this.frame = requestAnimationFrame(this.animateTip);
+    }
+  };
+
+  private animateTip = (now: number): void => {
+    this.frame = 0;
+    if (!this.preview.length || this.reducedMotion.matches) return;
+    const elapsed = now - this.lastDrawAt;
+    const convergence = MathUtils.smoothstep(elapsed, 100, 460);
+    if (convergence > 0) this.paint(convergence);
+    if (convergence < 1) this.frame = requestAnimationFrame(this.animateTip);
   };
 
   collect(x: number, y: number): void {
     const end = screenPoint(x, y);
     const path = this.preview.slice();
-    if (!path.length || !end.equals(path[path.length - 1])) path.push(end);
-    this.paths.push(path);
-    this.preview = [];
-    this.paint();
+    const last = path[path.length - 1];
+    if (!last || !end.equals(last.position)) path.push({ position: end, speed: last?.speed ?? 0 });
+    this.trails.push(path);
+    this.draw([]);
   }
 
   undoLast(): void {
     this.canvas.style.filter = '';
-    this.paths.pop();
+    this.trails.pop();
     this.paint();
   }
 
-  private paint(): void {
+  private paint(convergence = 0): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    for (const path of [...this.paths, this.preview]) {
+    for (const path of [...this.trails, this.preview]) {
       if (!path.length) continue;
       const active = path === this.preview;
-      ctx.beginPath();
-      for (const p of path) ctx.lineTo((1 + p.x) * innerWidth / 2, (1 - p.y) * innerHeight / 2);
-      ctx.strokeStyle = active ? '#ffe8bd' : 'rgba(255,214,154,.52)';
-      ctx.lineWidth = active ? 2 : 1.4;
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-      const end = path[path.length - 1];
-      const x = (1 + end.x) * innerWidth / 2, y = (1 - end.y) * innerHeight / 2;
+      const pixels = path.map(({ position, speed }) => ({
+        position: new Vector2((1 + position.x) * innerWidth / 2, (1 - position.y) * innerHeight / 2),
+        speed,
+      }));
+      this.paintTail(pixels, active);
+      const { x, y } = pixels[pixels.length - 1].position;
+      if (active && !this.reducedMotion.matches) this.paintTip(x, y, convergence);
       const halo = ctx.createRadialGradient(x, y, 1, x, y, 13);
       halo.addColorStop(0, '#fff5d8');
       halo.addColorStop(.24, 'rgba(255,216,151,.86)');
@@ -126,6 +169,59 @@ export class GiftStarTrails {
       ctx.fillStyle = halo;
       ctx.fillRect(x - 13, y - 13, 26, 26);
     }
+  }
+
+  private paintTail(path: StarTrailPoint[], active: boolean): void {
+    const ctx = this.ctx;
+    let length = 0;
+    for (let i = 1; i < path.length; i++) length += path[i].position.distanceTo(path[i - 1].position);
+    const spacing = Math.max(7, length / 200);
+    let nextDust = spacing / 2;
+    let dustIndex = 0;
+    ctx.strokeStyle = active ? 'rgba(255,232,189,.74)' : 'rgba(255,214,154,.50)';
+    ctx.fillStyle = active ? 'rgba(255,206,137,.52)' : 'rgba(255,206,137,.33)';
+    ctx.lineCap = 'round';
+    for (let i = 1; i < path.length; i++) {
+      const start = path[i - 1].position;
+      const { position: end, speed } = path[i];
+      const distance = start.distanceTo(end);
+      if (distance === 0) continue;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.lineWidth = MathUtils.lerp(2.8, 1, speed);
+      ctx.stroke();
+
+      // 沿弧长布点，避免事件发送得越密集，星尘就越多。
+      while (nextDust <= distance) {
+        const phase = (++dustIndex) * 2.4;
+        const spread = Math.sin(phase) * MathUtils.lerp(10, 3, speed);
+        const t = nextDust / distance;
+        const x = MathUtils.lerp(start.x, end.x, t) - (end.y - start.y) / distance * spread;
+        const y = MathUtils.lerp(start.y, end.y, t) + (end.x - start.x) / distance * spread;
+        ctx.beginPath();
+        ctx.ellipse(x, y, MathUtils.lerp(1.25, 2.3, speed), MathUtils.lerp(1.25, 0.55, speed),
+          Math.atan2(end.y - start.y, end.x - start.x), 0, Math.PI * 2);
+        ctx.fill();
+        nextDust += spacing * (1 + speed * 0.65);
+      }
+      nextDust -= distance;
+    }
+  }
+
+  private paintTip(x: number, y: number, convergence: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(255,218,155,.56)';
+    ctx.beginPath();
+    for (let i = 0; i < 7; i++) {
+      const angle = i * 2.4;
+      const distance = MathUtils.lerp(13 + i % 3 * 3, 3 + i % 3, convergence);
+      const px = x + Math.cos(angle) * distance;
+      const py = y + Math.sin(angle) * distance;
+      ctx.moveTo(px + 0.9, py);
+      ctx.arc(px, py, 0.9, 0, Math.PI * 2);
+    }
+    ctx.fill();
   }
 
   brighten(): void {
@@ -137,6 +233,7 @@ export class GiftStarTrails {
   }
 
   dispose(): void {
+    cancelAnimationFrame(this.frame);
     window.removeEventListener('resize', this.resize);
     this.canvas.remove();
   }

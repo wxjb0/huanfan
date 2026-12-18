@@ -19,6 +19,10 @@ import {
   showGiftHint,
 } from './ui/GiftHint';
 
+const EXPLOSION_LIGHT_MAX_OPACITY = 0.42;
+const EXPLOSION_LIGHT_MAX_SCALE = 16;
+const EXPLOSION_LIGHT_DURATION = 0.9;
+
 // 主应用类
 class ParticleDreamscape {
   private engine: Engine;
@@ -51,6 +55,7 @@ class ParticleDreamscape {
     type: 'attract',
   };
   private explosionLight!: THREE.Sprite; // 爆发光效
+  private explosionLightStartedAt: number | null = null;
   private canvas!: HTMLCanvasElement;
   private sphereGlowSprite!: THREE.Sprite;
   private meteorSystem!: MeteorSystem;
@@ -349,25 +354,25 @@ class ParticleDreamscape {
 
     // 爆发光效动画
     this.explosionLight.position.copy(intersection);
-    this.explosionLight.material.opacity = 1.0;
-    this.explosionLight.scale.set(1, 1, 1);
+    this.explosionLight.material.opacity = EXPLOSION_LIGHT_MAX_OPACITY;
+    this.explosionLight.scale.setScalar(1);
 
-    // 光效扩散并消失
-    const startTime = now;
-    const expandAndFade = () => {
-      const elapsed = this.elapsedTime - startTime;
-      if (elapsed < 2.0) {
-        const t = elapsed / 2.0;
-        const scale = 1 + t * 40; // 扩散到 40 倍
-        this.explosionLight.scale.set(scale, scale, scale);
-        this.explosionLight.material.opacity = Math.max(0, 1.0 - t * 1.2);
-        requestAnimationFrame(expandAndFade);
-      } else {
-        this.explosionLight.material.opacity = 0;
-        this.explosionLight.scale.set(0, 0, 0);
-      }
-    };
-    requestAnimationFrame(expandAndFade);
+    this.explosionLightStartedAt = now;
+  }
+
+  private updateExplosionLight(): void {
+    if (this.explosionLightStartedAt === null) return;
+
+    const progress = Math.min(
+      (this.elapsedTime - this.explosionLightStartedAt) / EXPLOSION_LIGHT_DURATION,
+      1
+    );
+    this.explosionLight.material.opacity = EXPLOSION_LIGHT_MAX_OPACITY * (1 - progress) ** 2;
+    this.explosionLight.scale.setScalar(THREE.MathUtils.lerp(1, EXPLOSION_LIGHT_MAX_SCALE, progress));
+    if (progress === 1) {
+      this.explosionLightStartedAt = null;
+      this.explosionLight.scale.setScalar(0);
+    }
   }
 
   private createBackgroundParticles(): void {
@@ -477,6 +482,7 @@ class ParticleDreamscape {
     this.engine.setUpdateCallback((deltaTime) => {
       // 累计时间
       this.elapsedTime += deltaTime;
+      this.updateExplosionLight();
       this.meteorSystem.update(deltaTime);
       this.finaleNameSystem.update(deltaTime);
 

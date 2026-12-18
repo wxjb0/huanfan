@@ -68,7 +68,7 @@ function ensureStyles(): void {
     .gift-interaction-hint:focus-visible { outline: 1px solid #ffe2ad; outline-offset: 4px; }
     .gift-interaction-hint:disabled { pointer-events: none; }
     .gift-finale-copy {
-      top: calc(50% + 120px);
+      top: calc(50% + clamp(56px, 16vh, 120px));
     }
     .gift-finale-title,
     .gift-finale-signoff {
@@ -95,17 +95,55 @@ function ensureStyles(): void {
       line-height: 1.7;
       text-shadow: 0 0 18px rgba(174, 205, 255, 0.24);
     }
+    .gift-finale-replay {
+      min-height: 44px;
+      margin-top: 12px;
+      padding: 0 14px;
+      border: 0;
+      background: transparent;
+      color: #e0d8c9;
+      font: inherit;
+      font-size: 14px;
+      text-shadow: 0 1px 5px #080910;
+      cursor: pointer;
+      touch-action: manipulation;
+      visibility: hidden;
+      opacity: 0;
+      transition: opacity 650ms ease;
+    }
+    .gift-finale-replay.is-visible {
+      visibility: visible;
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .gift-finale-replay:hover,
+    .gift-finale-replay:focus-visible {
+      color: #fff1d5;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    .gift-finale-replay:focus-visible {
+      outline: 1px solid #ffe2ad;
+      outline-offset: 2px;
+    }
     @media (max-width: 640px) {
       .gift-interaction-hint { bottom: 126px; font-size: 14px; }
       .gift-finale-copy { top: calc(50% + 74px); }
       .gift-finale-title { font-size: 17px; }
       .gift-finale-signoff { font-size: 13px; }
     }
+    @media (max-height: 400px) {
+      .gift-finale-copy { top: calc(50% + 14vh); }
+      .gift-finale-title { font-size: 16px; }
+      .gift-finale-signoff { margin-top: 4px; }
+      .gift-finale-replay { margin-top: 4px; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .gift-interaction-hint::before { animation: none; }
       .gift-interaction-hint,
       .gift-finale-title,
-      .gift-finale-signoff { transition-duration: 120ms; }
+      .gift-finale-signoff,
+      .gift-finale-replay { transition-duration: 120ms; }
     }
   `;
   document.head.appendChild(style);
@@ -176,11 +214,22 @@ export function showFinaleCaption(title: string, signOff: string): void {
     copy.appendChild(signOffElement);
   }
 
+  const replay = document.createElement('button');
+  replay.type = 'button';
+  replay.className = 'gift-finale-replay';
+  replay.textContent = '回到开头';
+  replay.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+  });
+  replay.addEventListener('click', () => window.location.reload(), { once: true });
+  copy.appendChild(replay);
+
   getLayer().appendChild(copy);
   finaleTimers.push(window.setTimeout(() => titleElement.classList.add('is-visible'), 950));
   if (signOffElement) {
     finaleTimers.push(window.setTimeout(() => signOffElement?.classList.add('is-visible'), 2000));
   }
+  finaleTimers.push(window.setTimeout(() => replay.classList.add('is-visible'), signOff ? 3200 : 2200));
 }
 
 export function hideFinaleCaption(): void {
