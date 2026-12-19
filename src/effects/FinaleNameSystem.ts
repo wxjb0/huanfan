@@ -37,6 +37,7 @@ export class FinaleNameSystem {
   private targetMinY = 0;
   private targetMaxY = 0;
   private swirlDirection = 1;
+  private layoutAspect = 1;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -115,6 +116,7 @@ export class FinaleNameSystem {
 
     this.config = config;
     this.callbacks = callbacks;
+    this.layoutAspect = this.camera.aspect;
     const halfHeight = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 22;
     this.trails = trails.map(path => path.slice().reverse().map(p =>
       new THREE.Vector2(p.x * halfHeight * this.camera.aspect, p.y * halfHeight)
@@ -142,6 +144,7 @@ export class FinaleNameSystem {
 
   update(deltaTime: number): void {
     if (this.state === 'idle' || !this.config) return;
+    if (this.layoutAspect !== this.camera.aspect) this.fitViewport();
 
     this.elapsed += deltaTime;
     this.material.uniforms.uTime.value += deltaTime;
@@ -245,6 +248,34 @@ export class FinaleNameSystem {
     );
   }
 
+  private nameScale(width: number, height: number): number {
+    const viewportHeight = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 22;
+    const widthRatio = this.camera.aspect < 0.8 ? 0.76 : 0.62;
+    return Math.min(
+      viewportHeight * this.camera.aspect * widthRatio / Math.max(.001, width),
+      viewportHeight * .28 / Math.max(.001, height)
+    );
+  }
+
+  // 横竖屏切换时保留当前动画进度。轨迹随屏幕伸缩，名字保持原字形比例。
+  private fitViewport(): void {
+    const widthRatio = this.camera.aspect / this.layoutAspect;
+    this.layoutAspect = this.camera.aspect;
+    const scale = this.nameScale(this.targetMaxX - this.targetMinX, this.targetMaxY - this.targetMinY);
+    for (const path of this.trails) {
+      for (const point of path) point.x *= widthRatio;
+    }
+    for (let i = 0; i < this.targets.length; i += 3) {
+      this.starts[i] *= widthRatio;
+      this.targets[i] *= scale;
+      this.targets[i + 1] *= scale;
+    }
+    this.targetMinX *= scale;
+    this.targetMaxX *= scale;
+    this.targetMinY *= scale;
+    this.targetMaxY *= scale;
+  }
+
   private createParticleData(samples: Array<{ x: number; y: number }>): void {
     const count = samples.length;
     this.positions = new Float32Array(count * 3);
@@ -254,20 +285,11 @@ export class FinaleNameSystem {
     this.seeds = new Float32Array(count);
     this.colors = new Float32Array(count * 3);
 
-    const distance = 22;
-    const viewportHeight = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * distance;
-    const viewportWidth = viewportHeight * this.camera.aspect;
-    const widthRatio = this.camera.aspect < 0.8 ? 0.76 : 0.62;
-    const maxWorldWidth = viewportWidth * widthRatio;
-    const maxWorldHeight = viewportHeight * 0.28;
     const sampleMinX = Math.min(...samples.map(sample => sample.x));
     const sampleMaxX = Math.max(...samples.map(sample => sample.x));
     const sampleMinY = Math.min(...samples.map(sample => sample.y));
     const sampleMaxY = Math.max(...samples.map(sample => sample.y));
-    const scale = Math.min(
-      maxWorldWidth / Math.max(1, sampleMaxX - sampleMinX),
-      maxWorldHeight / Math.max(1, sampleMaxY - sampleMinY)
-    );
+    const scale = this.nameScale(sampleMaxX - sampleMinX, sampleMaxY - sampleMinY);
     this.targetMinX = Number.POSITIVE_INFINITY;
     this.targetMaxX = Number.NEGATIVE_INFINITY;
     this.targetMinY = Number.POSITIVE_INFINITY;

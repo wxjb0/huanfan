@@ -67,6 +67,8 @@ export class ParticleSystem {
         uTexture: { value: this.texture },
         uTime: { value: 0 },
         uPixelRatio: { value: window.devicePixelRatio },
+        uGiftTint: { value: new THREE.Color() },
+        uGiftMix: { value: 0 },
       },
       transparent: true,
       blending: this._blending,
@@ -214,6 +216,8 @@ export class ParticleSystem {
   private getFragmentShader(): string {
     return `
       uniform sampler2D uTexture;
+      uniform vec3 uGiftTint;
+      uniform float uGiftMix;
 
       varying vec4 vColor;
       varying float vLifeAlpha;
@@ -229,6 +233,9 @@ export class ParticleSystem {
         vec3 heightTint = mix(bottomColor, topColor, yNorm * 0.5 + 0.5);
 
         vec3 finalColor = vColor.rgb * mix(vec3(1.0), heightTint, 0.35);
+        // 保留每颗粒子的明暗和高度层次，不随粒子重生切回旧色。
+        float light = max(max(vColor.r, vColor.g), vColor.b) * (0.79 + 0.14 * yNorm);
+        finalColor = mix(finalColor, uGiftTint * light, uGiftMix);
 
         gl_FragColor = vec4(finalColor, texColor.a * vColor.a * vLifeAlpha);
       }
@@ -290,10 +297,12 @@ export class ParticleSystem {
       this._tempColor.setHSL(hue, saturation, lightness);
     }
 
-    this.data.colors[i3] = this._tempColor.r;
-    this.data.colors[i3 + 1] = this._tempColor.g;
-    this.data.colors[i3 + 2] = this._tempColor.b;
-    this.data.colors[i3 + 3] = 1.0;
+    // 颜色比位置多一个透明度分量，不能复用位置索引。
+    const i4 = index * 4;
+    this.data.colors[i4] = this._tempColor.r;
+    this.data.colors[i4 + 1] = this._tempColor.g;
+    this.data.colors[i4 + 2] = this._tempColor.b;
+    this.data.colors[i4 + 3] = this.config.emitterType === 'ring' ? .52 : .45;
 
     // 设置大小 - 球体粒子要够大才能形成实体感
     this.data.sizes[index] = 0.6 + Math.random() * 0.8; // range [0.6, 1.4]
@@ -495,6 +504,11 @@ export class ParticleSystem {
     const lifetimeAttr = this.geometry.getAttribute('lifetime') as THREE.BufferAttribute;
     lifetimeAttr.array = this.data.lifetimes;
     lifetimeAttr.needsUpdate = true;
+  }
+
+  setGiftTint(tint: THREE.Color, strength: number): void {
+    this.material.uniforms.uGiftTint.value.copy(tint);
+    this.material.uniforms.uGiftMix.value = strength;
   }
 
   setColors(sphereColors: THREE.Color[]): void {

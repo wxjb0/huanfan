@@ -26,24 +26,12 @@ export class Renderer {
     this.renderer.toneMappingExposure = 1.0;
 
     // 处理窗口大小变化
-    this.handleResize();
+    window.addEventListener('resize', this.handleResize);
   }
 
-  private handleResize(): void {
-    const onResize = () => {
-      const width = window.innerWidth;
-      const height = window.innerHeight;
-
-      this.renderer.setSize(width, height);
-
-      // 触发自定义事件
-      window.dispatchEvent(new CustomEvent('resize', {
-        detail: { width, height }
-      }));
-    };
-
-    window.addEventListener('resize', onResize);
-  }
+  private handleResize = (): void => {
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  };
 
   render(scene: THREE.Scene, camera: THREE.Camera): void {
     this.renderer.render(scene, camera);
@@ -58,6 +46,7 @@ export class Renderer {
   }
 
   dispose(): void {
+    window.removeEventListener('resize', this.handleResize);
     this.renderer.dispose();
   }
 }

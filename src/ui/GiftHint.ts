@@ -1,3 +1,5 @@
+import { starMoments } from '../config/StarMoments';
+
 const STYLE_ID = 'gift-hint-style';
 let finaleTimers: number[] = [];
 
@@ -27,7 +29,7 @@ function ensureStyles(): void {
       overflow-wrap: anywhere;
     }
     .gift-interaction-hint {
-      width: fit-content;
+      width: max-content;
       max-width: calc(100% - 48px);
       min-width: 48px;
       min-height: 48px;
@@ -39,10 +41,10 @@ function ensureStyles(): void {
       touch-action: none;
       user-select: none;
       bottom: max(104px, calc(env(safe-area-inset-bottom) + 92px));
-      color: rgba(237, 240, 248, 0.74);
+      color: #f2eadd;
       font-size: 15px;
       line-height: 1.8;
-      text-shadow: 0 0 20px rgba(180, 211, 255, 0.28);
+      text-shadow: 0 1px 4px #050812, 0 0 10px #050812;
       opacity: 0;
       transform: translate(-50%, 10px);
       transition: opacity 900ms ease, transform 1100ms ease;
@@ -57,7 +59,7 @@ function ensureStyles(): void {
       width: 14px;
       height: 14px;
       margin: 0 auto 4px;
-      background: #ffe2ad;
+      background: var(--star);
       clip-path: polygon(50% 0, 61% 40%, 100% 50%, 61% 60%, 50% 100%, 39% 60%, 0 50%, 39% 40%);
       animation: gift-star-appear 1.1s ease-out both;
     }
@@ -68,7 +70,7 @@ function ensureStyles(): void {
     .gift-interaction-hint:focus-visible { outline: 1px solid #ffe2ad; outline-offset: 4px; }
     .gift-interaction-hint:disabled { pointer-events: none; }
     .gift-finale-copy {
-      top: calc(50% + clamp(56px, 16vh, 120px));
+      top: calc(50% + 16vh);
     }
     .gift-finale-title,
     .gift-finale-signoff {
@@ -95,10 +97,19 @@ function ensureStyles(): void {
       line-height: 1.7;
       text-shadow: 0 0 18px rgba(174, 205, 255, 0.24);
     }
-    .gift-finale-replay {
+    .gift-finale-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(4px, 3vw, 24px);
+      margin-top: 14px;
+      visibility: hidden;
+      opacity: 0;
+      transition: opacity 650ms ease;
+    }
+    .gift-finale-actions button {
       min-height: 44px;
-      margin-top: 12px;
-      padding: 0 14px;
+      padding: 0 6px;
       border: 0;
       background: transparent;
       color: #e0d8c9;
@@ -107,43 +118,48 @@ function ensureStyles(): void {
       text-shadow: 0 1px 5px #080910;
       cursor: pointer;
       touch-action: manipulation;
-      visibility: hidden;
-      opacity: 0;
-      transition: opacity 650ms ease;
     }
-    .gift-finale-replay.is-visible {
+    .gift-finale-actions .gift-letter-open {
+      color: #ffe2ad;
+      font-size: clamp(13px, 3.8vw, 16px);
+    }
+    .gift-finale-actions.is-visible {
       visibility: visible;
       opacity: 1;
       pointer-events: auto;
     }
-    .gift-finale-replay:hover,
-    .gift-finale-replay:focus-visible {
+    .gift-finale-actions button:hover,
+    .gift-finale-actions button:focus-visible {
       color: #fff1d5;
       text-decoration: underline;
       text-underline-offset: 4px;
     }
-    .gift-finale-replay:focus-visible {
+    .gift-finale-actions button:focus-visible {
       outline: 1px solid #ffe2ad;
       outline-offset: 2px;
     }
     @media (max-width: 640px) {
       .gift-interaction-hint { bottom: 126px; font-size: 14px; }
-      .gift-finale-copy { top: calc(50% + 74px); }
+      .gift-finale-copy { top: calc(50% + min(16vh, 13vw + 24px)); }
       .gift-finale-title { font-size: 17px; }
       .gift-finale-signoff { font-size: 13px; }
     }
     @media (max-height: 400px) {
-      .gift-finale-copy { top: calc(50% + 14vh); }
+      .gift-finale-copy { top: calc(50% + 15vh); }
       .gift-finale-title { font-size: 16px; }
       .gift-finale-signoff { margin-top: 4px; }
-      .gift-finale-replay { margin-top: 4px; }
+      .gift-finale-actions { margin-top: 0; }
+    }
+    @media (max-height: 300px) {
+      .gift-finale-signoff { display: inline; margin-left: 10px; }
+      .gift-finale-title { display: inline; }
     }
     @media (prefers-reduced-motion: reduce) {
       .gift-interaction-hint::before { animation: none; }
       .gift-interaction-hint,
       .gift-finale-title,
       .gift-finale-signoff,
-      .gift-finale-replay { transition-duration: 120ms; }
+      .gift-finale-actions { transition-duration: 120ms; }
     }
   `;
   document.head.appendChild(style);
@@ -170,6 +186,7 @@ export function showGiftHint(message: string, count: number, onActivate: () => v
   document.querySelector('.gift-interaction-hint')?.remove();
   const hint = document.createElement('button');
   hint.className = 'gift-interaction-hint';
+  hint.style.setProperty('--star', starMoments[count % starMoments.length].trail);
   hint.type = 'button';
   if (count === 0) hint.textContent = message;
   else {
@@ -196,7 +213,32 @@ export function hideGiftHint(): void {
   }, 900);
 }
 
-export function showFinaleCaption(title: string, signOff: string): void {
+function createLetter(recipient: string, lines: string[], signOff: string): HTMLDialogElement {
+  const letter = document.createElement('dialog');
+  letter.className = 'gift-letter';
+  letter.setAttribute('aria-labelledby', 'gift-salutation');
+  const heading = document.createElement('h2');
+  heading.id = 'gift-salutation';
+  heading.tabIndex = -1;
+  heading.textContent = `${recipient}，生日快乐。`;
+  letter.append(heading);
+  for (const line of lines) {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = line;
+    letter.append(paragraph);
+  }
+  const signature = document.createElement('footer');
+  signature.textContent = signOff;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '收起信笺';
+  close.addEventListener('click', () => letter.close());
+  letter.append(signature, close);
+  letter.addEventListener('keydown', event => event.stopPropagation());
+  return letter;
+}
+
+export function showFinaleCaption(title: string, signOff: string, recipient: string, lines: string[]): void {
   hideFinaleCaption();
   const copy = document.createElement('div');
   copy.className = 'gift-finale-copy';
@@ -214,22 +256,40 @@ export function showFinaleCaption(title: string, signOff: string): void {
     copy.appendChild(signOffElement);
   }
 
+  const actions = document.createElement('div');
+  actions.className = 'gift-finale-actions';
+  actions.addEventListener('keydown', event => event.stopPropagation());
+  if (lines.length) {
+    const letter = createLetter(recipient, lines, signOff);
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'gift-letter-open';
+    open.textContent = '还有些话想对你说';
+    open.setAttribute('aria-haspopup', 'dialog');
+    open.addEventListener('click', () => {
+      letter.showModal();
+      letter.querySelector('h2')?.focus({ preventScroll: true });
+      letter.scrollTop = 0;
+    });
+    letter.addEventListener('close', () => open.focus({ preventScroll: true }));
+    actions.append(open);
+    copy.append(letter);
+  }
+
   const replay = document.createElement('button');
   replay.type = 'button';
   replay.className = 'gift-finale-replay';
   replay.textContent = '回到开头';
-  replay.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
-  });
   replay.addEventListener('click', () => window.location.reload(), { once: true });
-  copy.appendChild(replay);
+  actions.append(replay);
+  copy.append(actions);
 
   getLayer().appendChild(copy);
   finaleTimers.push(window.setTimeout(() => titleElement.classList.add('is-visible'), 950));
   if (signOffElement) {
     finaleTimers.push(window.setTimeout(() => signOffElement?.classList.add('is-visible'), 2000));
   }
-  finaleTimers.push(window.setTimeout(() => replay.classList.add('is-visible'), signOff ? 3200 : 2200));
+  finaleTimers.push(window.setTimeout(() => actions.classList.add('is-visible'), signOff ? 3200 : 2200));
 }
 
 export function hideFinaleCaption(): void {
@@ -237,6 +297,7 @@ export function hideFinaleCaption(): void {
   finaleTimers = [];
   const copy = document.querySelector<HTMLElement>('.gift-finale-copy');
   if (!copy) return;
+  copy.querySelector('dialog')?.close();
   copy.querySelectorAll('.is-visible').forEach(element => element.classList.remove('is-visible'));
   window.setTimeout(() => {
     copy.remove();

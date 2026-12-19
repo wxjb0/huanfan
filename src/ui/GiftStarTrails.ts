@@ -1,4 +1,5 @@
 import { MathUtils, Vector2 } from 'three';
+import { starMoments } from '../config/StarMoments';
 
 interface StarTrailPoint {
   position: Vector2;
@@ -152,34 +153,35 @@ export class GiftStarTrails {
   private paint(convergence = 0): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    for (const path of [...this.trails, this.preview]) {
+    for (const [index, path] of [...this.trails, this.preview].entries()) {
       if (!path.length) continue;
+      const { trail } = starMoments[index % starMoments.length];
       const active = path === this.preview;
       const pixels = path.map(({ position, speed }) => ({
         position: new Vector2((1 + position.x) * innerWidth / 2, (1 - position.y) * innerHeight / 2),
         speed,
       }));
-      this.paintTail(pixels, active);
+      this.paintTail(pixels, active, trail);
       const { x, y } = pixels[pixels.length - 1].position;
-      if (active && !this.reducedMotion.matches) this.paintTip(x, y, convergence);
+      if (active && !this.reducedMotion.matches) this.paintTip(x, y, convergence, trail);
       const halo = ctx.createRadialGradient(x, y, 1, x, y, 13);
       halo.addColorStop(0, '#fff5d8');
-      halo.addColorStop(.24, 'rgba(255,216,151,.86)');
-      halo.addColorStop(1, 'rgba(255,199,114,0)');
+      halo.addColorStop(.24, trail + 'dc');
+      halo.addColorStop(1, trail + '00');
       ctx.fillStyle = halo;
       ctx.fillRect(x - 13, y - 13, 26, 26);
     }
   }
 
-  private paintTail(path: StarTrailPoint[], active: boolean): void {
+  private paintTail(path: StarTrailPoint[], active: boolean, trail: string): void {
     const ctx = this.ctx;
     let length = 0;
     for (let i = 1; i < path.length; i++) length += path[i].position.distanceTo(path[i - 1].position);
     const spacing = Math.max(7, length / 200);
     let nextDust = spacing / 2;
     let dustIndex = 0;
-    ctx.strokeStyle = active ? 'rgba(255,232,189,.74)' : 'rgba(255,214,154,.50)';
-    ctx.fillStyle = active ? 'rgba(255,206,137,.52)' : 'rgba(255,206,137,.33)';
+    ctx.strokeStyle = trail + (active ? 'bf' : '80');
+    ctx.fillStyle = trail + (active ? '86' : '55');
     ctx.lineCap = 'round';
     for (let i = 1; i < path.length; i++) {
       const start = path[i - 1].position;
@@ -209,9 +211,9 @@ export class GiftStarTrails {
     }
   }
 
-  private paintTip(x: number, y: number, convergence: number): void {
+  private paintTip(x: number, y: number, convergence: number, trail: string): void {
     const ctx = this.ctx;
-    ctx.fillStyle = 'rgba(255,218,155,.56)';
+    ctx.fillStyle = trail + '90';
     ctx.beginPath();
     for (let i = 0; i < 7; i++) {
       const angle = i * 2.4;

@@ -45,6 +45,7 @@ export interface FinaleConfig {
   quietRotateSpeed: number;
   interactionHint: string;
   title: string;
+  letter: string[];
 }
 
 export interface GiftModeConfig {
@@ -95,6 +96,12 @@ export const giftConfig: GiftConfig = {
     quietRotateSpeed: 0.06,
     interactionHint: '轻点接星，从亮星划出星迹',
     title: '生日快乐',
+    letter: [
+      '写到这里，我又念了一遍我们才懂的那个称呼。外面明明是夜晚，我却想到了晴天里落下的雨。',
+      '刚才那三颗星，我只替你选好了出发的地方。它们会落在哪里，直到你伸手的那一刻，我才知道。',
+      '新的一岁，愿你有许多可以慢慢度过的下午，也有想起来就忍不住笑出声的小事。',
+      '下次碰到太阳雨，我想和你一起看。',
+    ],
   },
   giftMode: {
     enabled: true,

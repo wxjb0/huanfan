@@ -92,9 +92,12 @@ export class MeteorSystem {
 
     this.occluder = new THREE.Mesh(
       new THREE.SphereGeometry(6.55, 48, 32),
-      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true })
+      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, transparent: true })
     );
 
+    // 先画银河，再写遮挡深度。只挡住星球背面的流星，避免短暂遮黑星核。
+    this.root.renderOrder = 1;
+    this.occluder.renderOrder = -1;
     this.root.add(this.occluder, this.trail, this.sparks, this.halo, this.head);
     this.root.visible = false;
     this.scene.add(this.root);

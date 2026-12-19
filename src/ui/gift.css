@@ -1,0 +1,88 @@
+.gift-sound {
+  position: fixed;
+  z-index: 9100;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffe2ad40;
+  border-radius: 50%;
+  background: #060c19b3;
+  color: #ffe2ad;
+  cursor: pointer;
+}
+.gift-sound[aria-pressed="true"] .mute { display: none; }
+.gift-sound[aria-pressed="false"] { color: #bdc6d1; }
+.gift-sound:focus-visible, .gift-letter button:focus-visible {
+  outline: 1px solid #ffe2ad;
+  outline-offset: 3px;
+}
+
+.gift-letter {
+  width: min(100% - 32px, 580px);
+  max-width: none;
+  max-height: 90vh;
+  max-height: 90dvh;
+  margin: auto;
+  padding: clamp(22px, 5vw, 48px) clamp(20px, 6vw, 54px) 20px;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+  text-align: left;
+  font: 400 clamp(16px, 2vw, 18px)/1.95 "Songti SC", "STSong", "SimSun", serif;
+  color: #f1ede4;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #ffe2ad66 transparent;
+  scrollbar-width: thin;
+}
+.gift-letter::backdrop {
+  background: radial-gradient(ellipse at 50% 44%, #080f20 10%, #060d1bf5 52%, #020610da);
+  backdrop-filter: blur(6px);
+}
+.gift-letter[open], .gift-letter[open]::backdrop {
+  animation: unfold-letter .65s ease-out;
+}
+@keyframes unfold-letter { from { opacity: 0; } to { opacity: 1; } }
+.gift-letter h2 {
+  color: #ffe2ad;
+  font-size: clamp(22px, 4vw, 29px);
+  font-weight: 400;
+  outline: none;
+}
+.gift-letter h2::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 42px;
+  margin-bottom: 1em;
+  background: url("/orbit.svg") center / contain no-repeat;
+}
+.gift-letter p { margin-top: 1em; text-wrap: pretty; }
+.gift-letter footer { text-align: right; margin-top: 1.4em; color: #ffe2ad; }
+.gift-letter button {
+  display: block;
+  margin: 24px auto 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  color: #c4d6ef;
+  font: inherit;
+  font-size: 15px;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 6px;
+  cursor: pointer;
+}
+@media (max-height: 690px) and (min-width: 641px) {
+  .gift-letter { padding-block: 8px; font-size: 16px; line-height: 1.7; }
+  .gift-letter h2 { font-size: 22px; }
+  .gift-letter h2::before { height: 28px; margin-bottom: 12px; }
+  .gift-letter p, .gift-letter footer { margin-top: 10px; }
+  .gift-letter button { margin-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gift-letter[open], .gift-letter[open]::backdrop { animation: none; }
+}

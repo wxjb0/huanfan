@@ -27,7 +27,9 @@ function ensureStyles(): void {
       font-weight: 400;
       line-height: 1.8;
       text-align: center;
-      text-shadow: 0 0 18px rgba(255, 217, 158, 0.34);
+      text-shadow: 0 1px 4px #080910, 0 0 12px #080910;
+      padding: 24px 8px;
+      background: radial-gradient(ellipse closest-side, rgba(2, 3, 9, .82) 40%, transparent 100%);
       opacity: 0;
       transform: translate(-50%, calc(-50% + 12px));
       transition: opacity 900ms ease, transform 1100ms ease;

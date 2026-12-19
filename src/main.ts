@@ -7,6 +7,8 @@ import { ThemeManager } from './utils/ThemeManager';
 import { UIManager } from './ui/UIManager';
 import { ParticleConfig, InteractionData, AppState } from './types';
 import { giftConfig } from './config/GiftConfig';
+import { starMoments } from './config/StarMoments';
+import { CosmicAudio } from './audio/CosmicAudio';
 import { showGiftIntro } from './ui/GiftIntro';
 import { MeteorSystem } from './effects/MeteorSystem';
 import { showGiftWish } from './ui/GiftWish';
@@ -69,6 +71,13 @@ class ParticleDreamscape {
   private finaleQuietTimer: number | null = null;
   private finaleSequenceActive: boolean = false;
   private readonly starTrails = new GiftStarTrails();
+  private readonly sound?: CosmicAudio;
+  private readonly sphereTint = new THREE.Color();
+  private readonly ringTint = new THREE.Color();
+  private readonly targetSphereTint = new THREE.Color();
+  private readonly targetRingTint = new THREE.Color();
+  private tintStrength = 0;
+  private tintActive = false;
   private readonly canvasGestures = new AbortController();
   private hintGestures?: AbortController;
   private readyStar?: HTMLButtonElement;
@@ -95,6 +104,7 @@ class ParticleDreamscape {
     const showControls = !giftConfig.giftMode.enabled
       || new URLSearchParams(window.location.search).get(controlsParam) === '1';
     this.uiManager = new UIManager(this.themeManager, showControls);
+    if (!showControls) this.sound = new CosmicAudio();
 
     // 初始化粒子系统
     this.initParticleSystem();
@@ -266,13 +276,12 @@ class ParticleDreamscape {
 
     ctx.clearRect(0, 0, 512, 512);
 
-    // 恒星辉光 - 橙红色
+    // 以白色纹理承载亮度，方便随祝福切换光晕颜色。
     const gradient = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
-    gradient.addColorStop(0, 'rgba(255, 200, 100, 1)');
-    gradient.addColorStop(0.2, 'rgba(255, 150, 50, 0.8)');
-    gradient.addColorStop(0.5, 'rgba(255, 100, 20, 0.3)');
-    gradient.addColorStop(0.8, 'rgba(200, 60, 10, 0.1)');
-    gradient.addColorStop(1, 'rgba(150, 30, 0, 0)');
+    gradient.addColorStop(0, 'white');
+    gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.8)');
+    gradient.addColorStop(0.5, 'rgba(255, 255, 255, 0.3)');
+    gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 512, 512);
@@ -280,6 +289,7 @@ class ParticleDreamscape {
     const texture = new THREE.CanvasTexture(canvas);
     const material = new THREE.SpriteMaterial({
       map: texture,
+      color: 0xff9632,
       blending: THREE.AdditiveBlending,
       transparent: true,
       opacity: 0.35,
@@ -477,12 +487,36 @@ class ParticleDreamscape {
 
   private backgroundMaterial!: THREE.ShaderMaterial;
 
+  private changeSky(index: number): void {
+    const moment = starMoments[index % starMoments.length];
+    this.targetSphereTint.setHex(moment.sphere);
+    this.targetRingTint.setHex(moment.ring);
+    if (!this.tintActive) {
+      this.sphereTint.copy(this.targetSphereTint);
+      this.ringTint.copy(this.targetRingTint);
+    }
+    this.tintActive = true;
+  }
+
+  private updateSky(delta: number): void {
+    if (!this.tintActive) return;
+    const step = 1 - Math.exp(-2.2 * delta);
+    this.tintStrength = THREE.MathUtils.lerp(this.tintStrength, .94, step);
+    this.sphereTint.lerp(this.targetSphereTint, step);
+    this.ringTint.lerp(this.targetRingTint, step);
+    this.particleSystem.setGiftTint(this.sphereTint, this.tintStrength);
+    this.innerRingSystem.setGiftTint(this.ringTint, this.tintStrength);
+    this.outerRingSystem.setGiftTint(this.ringTint, this.tintStrength);
+    this.sphereGlowSprite.material.color.lerp(this.sphereTint, step);
+  }
+
   private setupCallbacks(): void {
     // 设置更新回调
     this.engine.setUpdateCallback((deltaTime) => {
       // 累计时间
       this.elapsedTime += deltaTime;
       this.updateExplosionLight();
+      this.updateSky(deltaTime);
       this.meteorSystem.update(deltaTime);
       this.finaleNameSystem.update(deltaTime);
 
@@ -538,6 +572,12 @@ class ParticleDreamscape {
 
     // 设置主题变更回调
     this.themeManager.setOnThemeChange((theme) => {
+      this.tintActive = false;
+      this.tintStrength = 0;
+      this.particleSystem.setGiftTint(this.sphereTint, 0);
+      this.innerRingSystem.setGiftTint(this.ringTint, 0);
+      this.outerRingSystem.setGiftTint(this.ringTint, 0);
+      this.sphereGlowSprite.material.color.copy(theme.colors.primary);
       this.particleSystem.setColors(theme.colors.particles.sphere);
       this.innerRingSystem.setColors(theme.colors.particles.ring);
       this.outerRingSystem.setColors(theme.colors.particles.ring);
@@ -613,6 +653,8 @@ class ParticleDreamscape {
     if (!started) return;
 
     this.interactiveMeteorReady = false;
+    this.changeSky(this.interactiveMeteorCount);
+    this.sound?.catchStar(this.interactiveMeteorCount);
     this.starTrails.collect(screenX, screenY);
     this.hintGestures?.abort();
     this.readyStar = undefined;
@@ -673,14 +715,16 @@ class ParticleDreamscape {
       this.starTrails.paths,
       {
         onGathered: () => {
+          this.sound?.finale();
           const signOff = giftConfig.date
             ? `—— ${giftConfig.sender} · ${giftConfig.date}`
             : `—— ${giftConfig.sender}`;
-          showFinaleCaption(config.title, signOff);
+          showFinaleCaption(config.title, signOff, giftConfig.recipient, config.letter);
         },
       }
     );
     if (started) {
+      this.changeSky(0);
       this.starTrails.gather();
       return;
     }
@@ -703,7 +747,10 @@ class ParticleDreamscape {
     this.readyStar = showGiftHint(giftConfig.finale.interactionHint, this.interactiveMeteorCount, () => this.catchReadyMeteor());
     this.hintGestures = new AbortController();
     bindStarGesture(this.readyStar, this.hintGestures.signal,
-      (x, y) => this.tryTriggerGiftMeteor(x, y), this.starTrails.draw);
+      (x, y) => this.tryTriggerGiftMeteor(x, y), points => {
+        this.starTrails.draw(points);
+        if (points.length > 1) this.sound?.trail(this.interactiveMeteorCount, points[points.length - 1].speed);
+      });
   }
 
   private catchReadyMeteor(): void {
@@ -894,6 +941,7 @@ class ParticleDreamscape {
     this.canvasGestures.abort();
     this.hintGestures?.abort();
     this.starTrails.dispose();
+    this.sound?.dispose();
     if (this.nextMeteorTimer !== null) window.clearTimeout(this.nextMeteorTimer);
     if (this.openingMeteorTimer !== null) window.clearTimeout(this.openingMeteorTimer);
     if (this.giftMessageTimer !== null) window.clearTimeout(this.giftMessageTimer);

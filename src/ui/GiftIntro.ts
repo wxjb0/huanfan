@@ -15,7 +15,7 @@ function ensureStyles(): void {
       display: grid;
       place-items: center;
       padding: 32px;
-      background: rgba(0, 2, 8, 0.48);
+      background: radial-gradient(ellipse at center, rgba(3, 6, 15, .87), rgba(0, 2, 8, .35) 76%);
       opacity: 0;
       cursor: pointer;
       transition: opacity 900ms ease;
@@ -107,6 +107,7 @@ export function showGiftIntro(config: GiftConfig, onComplete?: () => void): void
     }, 900);
   };
   const handleKeydown = (event: KeyboardEvent): void => {
+    if (event.target instanceof HTMLButtonElement) return;
     if (['Enter', ' ', 'Escape'].includes(event.key)) close();
   };
 
