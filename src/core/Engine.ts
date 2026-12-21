@@ -14,6 +14,7 @@ export class Engine {
   public camera: OrbitalCamera;
   public renderer: Renderer;
   private composer: EffectComposer;
+  private readonly trail = new AfterimagePass();
 
   private canvas: HTMLCanvasElement;
   private clock: THREE.Clock;
@@ -50,9 +51,20 @@ export class Engine {
     );
     this.composer.addPass(bloomPass);
 
-    // 拖尾残影 - 运动中的粒子留下淡淡轨迹
-    const afterimagePass = new AfterimagePass(0.94);
-    this.composer.addPass(afterimagePass);
+    // 用同一个亮度权重平滑淡出三个通道，避免残影出现彩色硬边。
+    this.trail.compFsMaterial.fragmentShader = `
+      uniform float damp;
+      uniform sampler2D tOld;
+      uniform sampler2D tNew;
+      varying vec2 vUv;
+      void main() {
+        vec4 current = texture2D(tNew, vUv);
+        vec3 old = texture2D(tOld, vUv).rgb;
+        float peak = max(old.r, max(old.g, old.b));
+        float fade = damp * smoothstep(0.0, 0.16, peak);
+        gl_FragColor = vec4(max(current.rgb, old * fade), current.a);
+      }`;
+    this.composer.addPass(this.trail);
 
     const outputPass = new OutputPass();
     this.composer.addPass(outputPass);
@@ -90,6 +102,7 @@ export class Engine {
     this.animationId = requestAnimationFrame(this.animate);
 
     const deltaTime = this.clock.getDelta();
+    this.trail.damp = Math.exp(-8 * deltaTime);
 
     // 更新 TWEEN 动画
     TWEEN.update();
@@ -141,6 +154,8 @@ export class Engine {
 
   dispose(): void {
     this.stop();
+    this.trail.dispose();
+    this.composer.dispose();
     this.scene.dispose();
     this.renderer.dispose();
   }

@@ -69,6 +69,9 @@ export class ParticleSystem {
         uPixelRatio: { value: window.devicePixelRatio },
         uGiftTint: { value: new THREE.Color() },
         uGiftMix: { value: 0 },
+        uWaveCenter: { value: new THREE.Vector3() },
+        uWaveStart: { value: -1 },
+        uWaveHeight: { value: 0 },
       },
       transparent: true,
       blending: this._blending,
@@ -167,6 +170,9 @@ export class ParticleSystem {
       attribute float lifetime;
 
       uniform float uTime;
+      uniform vec3 uWaveCenter;
+      uniform float uWaveStart;
+      uniform float uWaveHeight;
       uniform float uPixelRatio;
 
       varying vec4 vColor;
@@ -206,8 +212,16 @@ export class ParticleSystem {
         vec3 curlDisp = vec3(n2 - n3, n3 - n1, n1 - n2) * noiseStrength;
 
         vec3 finalPos = position + curlDisp;
+        // 沿球面传播短波，位移沿法线，不改写粒子速度，也不累加亮度。
+        float waveAge = uTime - uWaveStart;
+        if (waveAge >= 0.0 && waveAge < 0.78) {
+          float front = distance(position, uWaveCenter) - waveAge * 14.0;
+          float ripple = cos(front * 1.9) * exp(-front * front * 0.52);
+          float envelope = smoothstep(0.0, 0.08, waveAge) * (1.0 - smoothstep(0.12, 0.78, waveAge));
+          finalPos += position / max(0.01, length(position)) * ripple * uWaveHeight * envelope;
+        }
         vec4 mvPosition = modelViewMatrix * vec4(finalPos, 1.0);
-        gl_PointSize = size * uPixelRatio * (100.0 / -mvPosition.z) * sizePulse * (0.5 + 0.5 * vLifeAlpha);
+        gl_PointSize = min(8.0 * uPixelRatio, size * uPixelRatio * (100.0 / -mvPosition.z) * sizePulse * (0.5 + 0.5 * vLifeAlpha));
         gl_Position = projectionMatrix * mvPosition;
       }
     `;
@@ -369,7 +383,8 @@ export class ParticleSystem {
 
     // 用距离平方做衰减，避免 sqrt
     const dist = Math.sqrt(distSq);
-    const force = (1 - dist / this.config.interactionRadius) * forceMagnitude;
+    // 中心附近也要衰减，避免粒子被长期锁到同一个像素。
+    const force = (1 - dist / this.config.interactionRadius) * Math.min(1, dist / 3) * forceMagnitude;
     const invDist = 1 / dist;
 
     if (forceType === 'attract') {
@@ -396,11 +411,13 @@ export class ParticleSystem {
     this.elapsedTime += deltaTime;
     this.material.uniforms.uTime.value = this.elapsedTime;
 
+    // 剧情沿用真实时间，积分单步限长，从后台切回时避免粒子飞散。
+    deltaTime = Math.min(deltaTime, 0.1);
     const count = this.config.count;
     const interactionPos = interaction.position;
     const gravity = this.config.gravity;
-    const friction = this.config.friction;
-    const returnSpeed = this.config.returnSpeed;
+    const friction = Math.pow(this.config.friction, deltaTime * 60);
+    const returnSpeed = this.config.returnSpeed * deltaTime * 60;
 
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
@@ -413,38 +430,6 @@ export class ParticleSystem {
         );
       } else {
         this._scratchVec3A.set(0, 0, 0);
-      }
-
-      // === 超新星爆发力 ===
-      if (interaction.explosionTime !== undefined && interaction.explosionPos) {
-        const elapsed = this.elapsedTime - interaction.explosionTime;
-        if (elapsed > 0 && elapsed < 2.5) {
-          const ex = interaction.explosionPos.x;
-          const ey = interaction.explosionPos.y;
-          const ez = interaction.explosionPos.z;
-          const dx = this.data.positions[i3] - ex;
-          const dy = this.data.positions[i3 + 1] - ey;
-          const dz = this.data.positions[i3 + 2] - ez;
-          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-          // 冲击波：波前以速度扩展，波前附近的粒子受力最大
-          const waveSpeed = 25.0;
-          const waveRadius = elapsed * waveSpeed;
-          const waveWidth = 8.0;
-          const waveDist = Math.abs(dist - waveRadius);
-          const waveInfluence = Math.max(0, 1.0 - waveDist / waveWidth);
-
-          // 衰减：爆发力随时间指数衰减
-          const decay = Math.exp(-elapsed * 2.0);
-          const force = waveInfluence * decay * (interaction.explosionForce || 200);
-
-          if (dist > 0.01) {
-            const invDist = 1.0 / dist;
-            this.data.velocities[i3] += dx * invDist * force * deltaTime;
-            this.data.velocities[i3 + 1] += dy * invDist * force * deltaTime;
-            this.data.velocities[i3 + 2] += dz * invDist * force * deltaTime;
-          }
-        }
       }
 
       // 更新加速度
@@ -504,6 +489,14 @@ export class ParticleSystem {
     const lifetimeAttr = this.geometry.getAttribute('lifetime') as THREE.BufferAttribute;
     lifetimeAttr.array = this.data.lifetimes;
     lifetimeAttr.needsUpdate = true;
+  }
+
+  ripple(point: THREE.Vector3, strong: boolean): void {
+    const uniforms = this.material.uniforms;
+    if (!strong && this.elapsedTime - uniforms.uWaveStart.value < .45) return;
+    uniforms.uWaveCenter.value.copy(point);
+    uniforms.uWaveStart.value = this.elapsedTime;
+    uniforms.uWaveHeight.value = strong ? .6 : .32;
   }
 
   setGiftTint(tint: THREE.Color, strength: number): void {

@@ -4,9 +4,12 @@ import { InteractionData } from '../types';
 export class InputManager {
   private canvas: HTMLCanvasElement;
   private camera: THREE.PerspectiveCamera;
-  private particleMesh: THREE.Points;
-
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly surface: THREE.Sphere;
+  private readonly plane = new THREE.Plane();
+  private readonly pointer = new THREE.Vector2();
   // 鼠标状态
+  private readonly listeners = new AbortController();
   private isMouseDown: boolean = false;
   private lastMouseX: number = 0;
   private lastMouseY: number = 0;
@@ -27,31 +30,33 @@ export class InputManager {
   constructor(
     canvas: HTMLCanvasElement,
     camera: THREE.PerspectiveCamera,
-    particleMesh: THREE.Points,
+    radius: number,
     private readonly activateGift?: () => void
   ) {
     this.canvas = canvas;
     this.camera = camera;
-    this.particleMesh = particleMesh;
+    this.surface = new THREE.Sphere(new THREE.Vector3(), radius);
 
     this.initEventListeners();
   }
 
   private initEventListeners(): void {
-    // 鼠标事件
-    this.canvas.addEventListener('mousedown', this.onMouseDown.bind(this));
-    this.canvas.addEventListener('mousemove', this.onMouseMove.bind(this));
-    this.canvas.addEventListener('mouseup', this.onMouseUp.bind(this));
-    this.canvas.addEventListener('wheel', this.onWheel.bind(this));
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-    // 触摸事件
-    this.canvas.addEventListener('touchstart', this.onTouchStart.bind(this));
-    this.canvas.addEventListener('touchmove', this.onTouchMove.bind(this));
-    this.canvas.addEventListener('touchend', this.onTouchEnd.bind(this));
-
-    // 键盘事件
-    window.addEventListener('keydown', this.onKeyDown);
+    const signal = this.listeners.signal;
+    this.canvas.addEventListener('mousedown', this.onMouseDown.bind(this), { signal });
+    this.canvas.addEventListener('mousemove', this.onMouseMove.bind(this), { signal });
+    window.addEventListener('mouseup', this.onMouseUp.bind(this), { signal });
+    this.canvas.addEventListener('wheel', this.onWheel.bind(this), { signal });
+    this.canvas.addEventListener('contextmenu', e => e.preventDefault(), { signal });
+    this.canvas.addEventListener('touchstart', this.onTouchStart.bind(this), { signal });
+    this.canvas.addEventListener('touchmove', this.onTouchMove.bind(this), { signal });
+    this.canvas.addEventListener('touchend', this.onTouchEnd.bind(this), { signal });
+    this.canvas.addEventListener('touchcancel', this.onTouchEnd.bind(this), { signal });
+    window.addEventListener('blur', () => {
+      this.isMouseDown = false;
+      this.touches.clear();
+      this.lastPinchDistance = 0;
+    }, { signal });
+    window.addEventListener('keydown', this.onKeyDown, { signal });
   }
 
   private onMouseDown(event: MouseEvent): void {
@@ -74,12 +79,7 @@ export class InputManager {
       this.lastMouseY = event.clientY;
     } else {
       // 悬停交互
-      const mouse = new THREE.Vector2(
-        (event.clientX / window.innerWidth) * 2 - 1,
-        -(event.clientY / window.innerHeight) * 2 + 1
-      );
-
-      const worldPos = this.getWorldPosition(mouse);
+      const worldPos = this.project(event.clientX, event.clientY);
       if (worldPos && this.onInteraction) {
         this.onInteraction({
           position: worldPos,
@@ -90,25 +90,8 @@ export class InputManager {
     }
   }
 
-  private onMouseUp(event: MouseEvent): void {
+  private onMouseUp(): void {
     this.isMouseDown = false;
-
-    // 点击交互
-    if (Math.abs(event.clientX - this.lastMouseX) < 5 && Math.abs(event.clientY - this.lastMouseY) < 5) {
-      const mouse = new THREE.Vector2(
-        (event.clientX / window.innerWidth) * 2 - 1,
-        -(event.clientY / window.innerHeight) * 2 + 1
-      );
-
-      const worldPos = this.getWorldPosition(mouse);
-      if (worldPos && this.onInteraction) {
-        this.onInteraction({
-          position: worldPos,
-          force: this.interactionForce,
-          type: this.interactionMode,
-        });
-      }
-    }
   }
 
   private onWheel(event: WheelEvent): void {
@@ -158,12 +141,7 @@ export class InputManager {
       this.touches.set(touch.identifier, { x: touch.clientX, y: touch.clientY });
 
       // 触摸交互
-      const mouse = new THREE.Vector2(
-        (touch.clientX / window.innerWidth) * 2 - 1,
-        -(touch.clientY / window.innerHeight) * 2 + 1
-      );
-
-      const worldPos = this.getWorldPosition(mouse);
+      const worldPos = this.project(touch.clientX, touch.clientY);
       if (worldPos && this.onInteraction) {
         this.onInteraction({
           position: worldPos,
@@ -237,18 +215,14 @@ export class InputManager {
     }
   }
 
-  private getWorldPosition(screenPos: THREE.Vector2): THREE.Vector3 | null {
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(screenPos, this.camera);
-
-    const intersects = raycaster.intersectObject(this.particleMesh);
-    if (intersects.length > 0) {
-      return intersects[0].point;
-    }
-
-    // 如果没有命中，返回一个深度为10的点
-    const direction = raycaster.ray.direction;
-    return raycaster.ray.origin.clone().add(direction.multiplyScalar(30));
+  // 优先触碰可见球面；星球以外沿用朝向镜头的平面，避免侧视时投影失控。
+  project(x: number, y: number): THREE.Vector3 | null {
+    this.pointer.set(2 * x / innerWidth - 1, 1 - 2 * y / innerHeight);
+    this.camera.getWorldDirection(this.plane.normal);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = new THREE.Vector3();
+    const ray = this.raycaster.ray;
+    return ray.intersectSphere(this.surface, hit) ?? ray.intersectPlane(this.plane, hit);
   }
 
   setInteractionMode(mode: 'attract' | 'repel' | 'flow'): void {
@@ -272,14 +246,6 @@ export class InputManager {
   }
 
   dispose(): void {
-    window.removeEventListener('keydown', this.onKeyDown);
-    // 移除事件监听器
-    this.canvas.removeEventListener('mousedown', this.onMouseDown.bind(this));
-    this.canvas.removeEventListener('mousemove', this.onMouseMove.bind(this));
-    this.canvas.removeEventListener('mouseup', this.onMouseUp.bind(this));
-    this.canvas.removeEventListener('wheel', this.onWheel.bind(this));
-    this.canvas.removeEventListener('touchstart', this.onTouchStart.bind(this));
-    this.canvas.removeEventListener('touchmove', this.onTouchMove.bind(this));
-    this.canvas.removeEventListener('touchend', this.onTouchEnd.bind(this));
+    this.listeners.abort();
   }
 }

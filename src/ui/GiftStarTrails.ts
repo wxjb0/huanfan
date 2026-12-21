@@ -1,12 +1,9 @@
 import { MathUtils, Vector2 } from 'three';
 import { starMoments } from '../config/StarMoments';
+import { appendPoint, smoothPath, tailOpacity, type StarTrailPoint } from './StarPath';
+export type { StarTrailPoint } from './StarPath';
 
-interface StarTrailPoint {
-  position: Vector2;
-  speed: number;
-}
-
-function screenPoint(x: number, y: number): Vector2 {
+export function screenPoint(x: number, y: number): Vector2 {
   return new Vector2(
     Math.max(-1, Math.min(1, x / innerWidth * 2 - 1)),
     Math.max(-1, Math.min(1, 1 - y / innerHeight * 2))
@@ -34,7 +31,7 @@ export function bindStarGesture(
     points = [];
     onDraw?.(points);
   };
-  const move = (event: PointerEvent) => {
+  const sample = (event: PointerEvent) => {
     if (event.pointerId !== pointer) return;
     dragged ||= Math.hypot(event.clientX - startX, event.clientY - startY) >= 7;
     if (!dragged || !onDraw) return;
@@ -49,9 +46,14 @@ export function bindStarGesture(
     lastX = event.clientX;
     lastY = event.clientY;
     lastAt = event.timeStamp;
-    if (points.length >= 256) points = points.filter((_, index) => index % 2 === 0);
-    points.push({ position: next, speed: MathUtils.lerp(previous.speed, speed, 0.7) });
-    onDraw(points);
+    appendPoint(points, { position: next, speed: MathUtils.lerp(previous.speed, speed, 0.7) });
+  };
+  const move = (event: PointerEvent) => {
+    if (event.pointerId !== pointer) return;
+    const previous = points[points.length - 1];
+    for (const sampleEvent of event.getCoalescedEvents?.() ?? []) sample(sampleEvent);
+    sample(event);
+    if (previous !== points[points.length - 1]) onDraw?.(points);
   };
   window.addEventListener('pointerdown', event => {
     if (pointer !== null && event.pointerId !== pointer) cancel();
@@ -87,20 +89,24 @@ export function bindStarGesture(
 export class GiftStarTrails {
   private readonly canvas = document.createElement('canvas');
   private readonly ctx = this.canvas.getContext('2d')!;
-  private readonly trails: StarTrailPoint[][] = [];
+  private readonly trails: Vector2[][] = [];
+  private tail: Vector2[] = [];
+  private dirty = false;
+  private releasedAt = 0;
+  private speed = 0;
   private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private preview: StarTrailPoint[] = [];
   private lastDrawAt = 0;
   private frame = 0;
 
   get paths(): Vector2[][] {
-    return this.trails.map(trail => trail.map(point => point.position));
+    return this.trails.slice();
   }
 
   constructor() {
     this.canvas.className = 'gift-star-trails';
     this.canvas.setAttribute('aria-hidden', 'true');
-    this.canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:8400;transition:opacity 1s ease';
+    this.canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:8400;transition:opacity 1s ease,filter .8s ease';
     document.body.append(this.canvas);
     this.resize();
     window.addEventListener('resize', this.resize);
@@ -111,104 +117,111 @@ export class GiftStarTrails {
     this.canvas.width = Math.round(innerWidth * ratio);
     this.canvas.height = Math.round(innerHeight * ratio);
     this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    this.paint();
+    this.schedule();
   };
+
+  private schedule(): void {
+    if (!this.frame) this.frame = requestAnimationFrame(this.paint);
+  }
 
   draw = (points: StarTrailPoint[]): void => {
+    if (!points.length && !this.preview.length) return;
     this.preview = points;
+    this.dirty = true;
     this.lastDrawAt = performance.now();
-    this.paint();
-    if (!points.length || this.reducedMotion.matches) {
-      cancelAnimationFrame(this.frame);
-      this.frame = 0;
-    } else if (!this.frame) {
-      this.frame = requestAnimationFrame(this.animateTip);
-    }
-  };
-
-  private animateTip = (now: number): void => {
-    this.frame = 0;
-    if (!this.preview.length || this.reducedMotion.matches) return;
-    const elapsed = now - this.lastDrawAt;
-    const convergence = MathUtils.smoothstep(elapsed, 100, 460);
-    if (convergence > 0) this.paint(convergence);
-    if (convergence < 1) this.frame = requestAnimationFrame(this.animateTip);
+    this.schedule();
   };
 
   collect(x: number, y: number): void {
     const end = screenPoint(x, y);
     const path = this.preview.slice();
     const last = path[path.length - 1];
-    if (!last || !end.equals(last.position)) path.push({ position: end, speed: last?.speed ?? 0 });
-    this.trails.push(path);
-    this.draw([]);
+    if (!last || !end.equals(last.position)) appendPoint(path, { position: end, speed: last?.speed ?? 0 });
+    this.speed = last?.speed ?? 0;
+    this.tail = smoothPath(path, innerWidth, innerHeight);
+    this.trails.push(this.tail);
+    this.preview = [];
+    this.dirty = false;
+    this.releasedAt = performance.now();
+    this.schedule();
   }
 
   undoLast(): void {
     this.canvas.style.filter = '';
     this.trails.pop();
-    this.paint();
+    this.tail = [];
+    this.schedule();
   }
 
-  private paint(convergence = 0): void {
+  private paint = (now: number): void => {
+    this.frame = 0;
+    if (this.dirty) {
+      this.tail = smoothPath(this.preview, innerWidth, innerHeight);
+      this.speed = this.preview[this.preview.length - 1]?.speed ?? 0;
+      this.dirty = false;
+    }
+    const active = this.preview.length > 0;
+    const elapsed = active ? 0 : Math.max(0, now - this.releasedAt);
+    const reduced = this.reducedMotion.matches;
     const ctx = this.ctx;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    for (const [index, path] of [...this.trails, this.preview].entries()) {
-      if (!path.length) continue;
+    const paths = active ? [...this.trails, this.tail] : this.trails;
+    const still = MathUtils.smoothstep(now - this.lastDrawAt, 90, 450);
+    for (const [index, path] of paths.entries()) {
       const { trail } = starMoments[index % starMoments.length];
-      const active = path === this.preview;
-      const pixels = path.map(({ position, speed }) => ({
-        position: new Vector2((1 + position.x) * innerWidth / 2, (1 - position.y) * innerHeight / 2),
-        speed,
-      }));
-      this.paintTail(pixels, active, trail);
-      const { x, y } = pixels[pixels.length - 1].position;
-      if (active && !this.reducedMotion.matches) this.paintTip(x, y, convergence, trail);
-      const halo = ctx.createRadialGradient(x, y, 1, x, y, 13);
-      halo.addColorStop(0, '#fff5d8');
+      const current = path === this.tail;
+      if (current && (active || (!reduced && elapsed < 1200))) {
+        this.paintTail(path, trail, elapsed, reduced ? 0 : now);
+      }
+      const tip = path[path.length - 1];
+      const x = (1 + tip.x) * innerWidth / 2, y = (1 - tip.y) * innerHeight / 2;
+      if (current && active && !reduced) this.paintTip(x, y, still, trail);
+      const radius = current && active ? 16 : 11;
+      const halo = ctx.createRadialGradient(x, y, 1, x, y, radius);
+      halo.addColorStop(0, '#fff8e7');
       halo.addColorStop(.24, trail + 'dc');
       halo.addColorStop(1, trail + '00');
       ctx.fillStyle = halo;
-      ctx.fillRect(x - 13, y - 13, 26, 26);
+      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     }
-  }
+    if (!reduced && (active ? still < 1 : this.tail.length > 1 && elapsed < 1200)) this.schedule();
+  };
 
-  private paintTail(path: StarTrailPoint[], active: boolean, trail: string): void {
+  private paintTail(path: Vector2[], trail: string, elapsed: number, now: number): void {
     const ctx = this.ctx;
-    let length = 0;
-    for (let i = 1; i < path.length; i++) length += path[i].position.distanceTo(path[i - 1].position);
-    const spacing = Math.max(7, length / 200);
-    let nextDust = spacing / 2;
-    let dustIndex = 0;
-    ctx.strokeStyle = trail + (active ? 'bf' : '80');
-    ctx.fillStyle = trail + (active ? '86' : '55');
+    const length = Math.min(480, Math.max(220, innerWidth * .42));
+    const width = MathUtils.lerp(2.1, 1.05, this.speed);
+    const drift = elapsed / 1200;
     ctx.lineCap = 'round';
-    for (let i = 1; i < path.length; i++) {
-      const start = path[i - 1].position;
-      const { position: end, speed } = path[i];
-      const distance = start.distanceTo(end);
-      if (distance === 0) continue;
+    ctx.strokeStyle = trail;
+    ctx.fillStyle = trail;
+    let distance = 0;
+    // 只画末端一小段，长时间绕圈也不反复描亮同一区域。
+    for (let i = path.length - 1; i > 0 && distance < length; i--) {
+      const a = path[i], b = path[i - 1];
+      const x = (1 + a.x) * innerWidth / 2, y = (1 - a.y) * innerHeight / 2;
+      const dx = (b.x - a.x) * innerWidth / 2, dy = (a.y - b.y) * innerHeight / 2;
+      const step = Math.hypot(dx, dy);
+      if (step < .01) continue;
+      const alpha = tailOpacity(distance, length, elapsed);
+      if (!alpha) break;
+      ctx.lineWidth = width * (.5 + alpha * .5);
+      ctx.globalAlpha = .66 * alpha * (1 - drift);
       ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.lineWidth = MathUtils.lerp(2.8, 1, speed);
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + dx, y + dy);
       ctx.stroke();
 
-      // 沿弧长布点，避免事件发送得越密集，星尘就越多。
-      while (nextDust <= distance) {
-        const phase = (++dustIndex) * 2.4;
-        const spread = Math.sin(phase) * MathUtils.lerp(10, 3, speed);
-        const t = nextDust / distance;
-        const x = MathUtils.lerp(start.x, end.x, t) - (end.y - start.y) / distance * spread;
-        const y = MathUtils.lerp(start.y, end.y, t) + (end.x - start.x) / distance * spread;
-        ctx.beginPath();
-        ctx.ellipse(x, y, MathUtils.lerp(1.25, 2.3, speed), MathUtils.lerp(1.25, 0.55, speed),
-          Math.atan2(end.y - start.y, end.x - start.x), 0, Math.PI * 2);
-        ctx.fill();
-        nextDust += spacing * (1 + speed * 0.65);
-      }
-      nextDust -= distance;
+      const phase = i * 2.39996;
+      const spread = (3 + 4 * Math.sin(phase * .37) + 12 * drift) * Math.sin(phase + now * .001);
+      const offset = spread * width / step;
+      ctx.globalAlpha = alpha * (.68 + .3 * Math.sin(phase + now * .003));
+      ctx.beginPath();
+      ctx.arc(x - dy * offset, y + dx * offset - drift * 12, .65 + .65 * Math.cos(phase * .5) ** 2, 0, Math.PI * 2);
+      ctx.fill();
+      distance += step;
     }
+    ctx.globalAlpha = 1;
   }
 
   private paintTip(x: number, y: number, convergence: number, trail: string): void {
@@ -227,7 +240,7 @@ export class GiftStarTrails {
   }
 
   brighten(): void {
-    this.canvas.style.filter = 'brightness(1.6) drop-shadow(0 0 4px #ffd99b)';
+    this.canvas.style.filter = 'brightness(1.25) drop-shadow(0 0 4px #ffd99b)';
   }
 
   gather(): void {

@@ -56,12 +56,44 @@ function ensureStyles(): void {
     .gift-interaction-hint::before {
       content: '';
       display: block;
-      width: 14px;
-      height: 14px;
-      margin: 0 auto 4px;
+      width: 21px;
+      height: 21px;
+      margin: 0 auto 6px;
       background: var(--star);
       clip-path: polygon(50% 0, 61% 40%, 100% 50%, 61% 60%, 50% 100%, 39% 60%, 0 50%, 39% 40%);
       animation: gift-star-appear 1.1s ease-out both;
+    }
+    .gift-interaction-hint::after {
+      content: '';
+      position: absolute;
+      top: 18.5px;
+      left: 50%;
+      translate: -50% -50%;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid color-mix(in srgb, var(--star) 56%, transparent);
+      box-shadow: inset 0 0 15px color-mix(in srgb, var(--star) 30%, transparent);
+      animation: gift-star-beacon 2.6s ease-in-out infinite;
+    }
+    .gift-interaction-hint.is-next {
+      color: var(--star);
+      bottom: var(--rest);
+      font-size: 14px;
+      letter-spacing: .08em;
+      padding-inline: 7px;
+      text-shadow: 0 0 4px #000, 0 1px 8px #000, 0 2px 18px #000;
+    }
+    .hand-mode .gift-interaction-hint,
+    .hand-mode .gift-interaction-hint.is-next { font-size: 0; }
+    .gift-interaction-hint.is-drawing {
+      opacity: 0;
+      transition: opacity .16s;
+      cursor: crosshair;
+    }
+    @keyframes gift-star-beacon {
+      0%, 100% { opacity: .45; transform: scale(.86); }
+      50% { opacity: 1; transform: scale(1.12); }
     }
     @keyframes gift-star-appear {
       from { opacity: 0; transform: scale(.55); }
@@ -85,15 +117,17 @@ function ensureStyles(): void {
       transform: translateY(0);
     }
     .gift-finale-title {
-      color: rgba(255, 235, 202, 0.94);
-      font-size: 19px;
+      color: #ffebca;
+      font-size: clamp(20px, 2.2vh, 25px);
+      letter-spacing: .16em;
+      padding-left: .16em;
       line-height: 1.7;
       text-shadow: 0 0 24px rgba(255, 203, 126, 0.38);
     }
     .gift-finale-signoff {
       margin-top: 9px;
-      color: rgba(225, 232, 246, 0.66);
-      font-size: 14px;
+      color: #cfd5e1;
+      font-size: clamp(15px, 1.7vh, 18px);
       line-height: 1.7;
       text-shadow: 0 0 18px rgba(174, 205, 255, 0.24);
     }
@@ -140,9 +174,14 @@ function ensureStyles(): void {
     }
     @media (max-width: 640px) {
       .gift-interaction-hint { bottom: 126px; font-size: 14px; }
+      .gift-interaction-hint.is-next { bottom: max(var(--rest), 64%); }
       .gift-finale-copy { top: calc(50% + min(16vh, 13vw + 24px)); }
-      .gift-finale-title { font-size: 17px; }
-      .gift-finale-signoff { font-size: 13px; }
+      .gift-finale-title { font-size: 19px; }
+      .gift-finale-signoff { font-size: 14px; }
+    }
+    @media (max-height: 440px) {
+      .gift-interaction-hint.is-next { bottom: 48%; }
+      .gift-interaction-hint:not(.is-next) { bottom: 42px; }
     }
     @media (max-height: 400px) {
       .gift-finale-copy { top: calc(50% + 15vh); }
@@ -155,7 +194,7 @@ function ensureStyles(): void {
       .gift-finale-title { display: inline; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .gift-interaction-hint::before { animation: none; }
+      .gift-interaction-hint::before, .gift-interaction-hint::after { animation: none; }
       .gift-interaction-hint,
       .gift-finale-title,
       .gift-finale-signoff,
@@ -190,10 +229,12 @@ export function showGiftHint(message: string, count: number, onActivate: () => v
   hint.type = 'button';
   if (count === 0) hint.textContent = message;
   else {
+    hint.classList.add('is-next');
+    hint.textContent = count === 1 ? '接住第二颗' : '最后一颗星';
     hint.style.left = count % 2 ? '25%' : '76%';
-    hint.style.bottom = count % 2 ? '64%' : '55%';
+    hint.style.setProperty('--rest', count % 2 ? '64%' : '55%');
   }
-  hint.setAttribute('aria-label', count === 0 ? message : '接住下一颗祝福');
+  hint.setAttribute('aria-label', count === 0 ? message : hint.textContent + '，轻点或拖动接住');
   hint.addEventListener('click', event => {
     if (event.detail === 0) onActivate();
   });

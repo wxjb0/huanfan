@@ -10,6 +10,7 @@ interface FinaleCallbacks {
 }
 
 export class FinaleNameSystem {
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
   private readonly points: THREE.Points;
@@ -27,6 +28,7 @@ export class FinaleNameSystem {
   private targets = new Float32Array(0);
   private scatterTargets = new Float32Array(0);
   private seeds = new Float32Array(0);
+  private neighbors = new Uint32Array(0);
   private colors = new Float32Array(0);
   private config: FinaleConfig | null = null;
   private callbacks: FinaleCallbacks = {};
@@ -48,6 +50,9 @@ export class FinaleNameSystem {
         uTime: { value: 0 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
         uOpacity: { value: 0 },
+        uSettled: { value: 0 },
+        uGlint: { value: 0 },
+        uScale: { value: 1 },
       },
       vertexShader: `
         attribute float aSeed;
@@ -55,6 +60,9 @@ export class FinaleNameSystem {
         uniform float uTime;
         uniform float uPixelRatio;
         uniform float uOpacity;
+        uniform float uSettled;
+        uniform float uGlint;
+        uniform float uScale;
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
@@ -62,7 +70,12 @@ export class FinaleNameSystem {
           float twinkle = 0.94 + 0.06 * sin(uTime * (1.5 + aSeed * 1.8) + aSeed * 31.0);
           vAlpha = twinkle * uOpacity;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          float pointSize = (1.7 + aSeed * 0.65) * uPixelRatio;
+          // 仅在字形已收拢时放大光点，避免回溯起点过曝。
+          float sweep = smoothstep(.83, 1.0, cos(mvPosition.x * 1.7 + mvPosition.y * .48 - uTime * 1.85));
+          float light = uGlint * (.55 + .45 * sweep);
+          vColor = mix(vColor, vec3(1.0, .76, .37), .46 * light);
+          float pointSize = (1.7 + aSeed * .65) * uPixelRatio
+            * (mix(1.0, uScale, uSettled) + light * .32);
           gl_PointSize = pointSize * (38.0 / -mvPosition.z);
           gl_Position = projectionMatrix * mvPosition;
         }
@@ -123,12 +136,14 @@ export class FinaleNameSystem {
     ));
     this.swirlDirection = this.trails[this.trails.length - 1][0].x >= 0 ? -1 : 1;
     this.captureCameraBasis();
-    this.createParticleData(samples);
+    this.createParticleData(samples, config.sampleStep);
     this.elapsed = 0;
     this.state = 'gathering';
     this.points.visible = true;
     this.veil.visible = true;
     this.material.uniforms.uOpacity.value = 0;
+    this.material.uniforms.uGlint.value = 0;
+    this.material.uniforms.uSettled.value = 0;
     return true;
   }
 
@@ -147,11 +162,18 @@ export class FinaleNameSystem {
     if (this.layoutAspect !== this.camera.aspect) this.fitViewport();
 
     this.elapsed += deltaTime;
-    this.material.uniforms.uTime.value += deltaTime;
+    const uniforms = this.material.uniforms;
+    if (!this.reducedMotion.matches) uniforms.uTime.value += deltaTime;
+    uniforms.uPixelRatio.value = Math.min(devicePixelRatio, 2);
+    // 在大屏幕补偿采样点的间隔，小屏幕保留笔画间的空隙。
+    uniforms.uScale.value = THREE.MathUtils.clamp(Math.min(innerWidth / 810, innerHeight / 520), .86, 1.85);
     if (this.state === 'gathering') {
       const progress = Math.min(this.elapsed / this.config.gatherDuration, 1);
       this.updateGather(progress);
-      this.material.uniforms.uOpacity.value = THREE.MathUtils.smoothstep(progress, 0, 0.22);
+      uniforms.uSettled.value = THREE.MathUtils.smoothstep(progress, .84, 1);
+      // 回溯时大量粒子共用同一条路径，先压低叠加亮度，散开后再恢复。
+      uniforms.uOpacity.value = THREE.MathUtils.smoothstep(progress, 0, .18)
+        * (.13 + .87 * THREE.MathUtils.smoothstep(progress, .4, .76));
       (this.veil.material as THREE.SpriteMaterial).opacity = this.config.veilOpacity
         * THREE.MathUtils.smoothstep(progress, 0, 0.62);
       if (progress >= 1) {
@@ -160,10 +182,14 @@ export class FinaleNameSystem {
         this.callbacks.onGathered?.();
       }
     } else if (this.state === 'gathered') {
+      const pulse = this.elapsed < 1.8 ? Math.sin(this.elapsed * Math.PI / 1.8) : 0;
+      uniforms.uGlint.value = this.reducedMotion.matches ? 0 : .28 + .72 * pulse;
       this.updateGathered();
       (this.veil.material as THREE.SpriteMaterial).opacity = this.config.veilOpacity;
     } else if (this.state === 'scattering') {
       const progress = Math.min(this.elapsed / this.config.scatterDuration, 1);
+      uniforms.uSettled.value = 1 - progress;
+      uniforms.uGlint.value = 0;
       this.updateScatter(progress);
       this.material.uniforms.uOpacity.value = 1 - THREE.MathUtils.smoothstep(progress, 0.38, 1);
       (this.veil.material as THREE.SpriteMaterial).opacity = this.config.veilOpacity
@@ -276,7 +302,7 @@ export class FinaleNameSystem {
     this.targetMaxY *= scale;
   }
 
-  private createParticleData(samples: Array<{ x: number; y: number }>): void {
+  private createParticleData(samples: Array<{ x: number; y: number }>, step: number): void {
     const count = samples.length;
     this.positions = new Float32Array(count * 3);
     this.starts = new Float32Array(count * 3);
@@ -284,6 +310,8 @@ export class FinaleNameSystem {
     this.scatterTargets = new Float32Array(count * 3);
     this.seeds = new Float32Array(count);
     this.colors = new Float32Array(count * 3);
+    this.neighbors = new Uint32Array(count);
+    const sampleIndex = new Map(samples.map(({ x, y }, i) => [y * CANVAS_WIDTH + x, i]));
 
     const sampleMinX = Math.min(...samples.map(sample => sample.x));
     const sampleMaxX = Math.max(...samples.map(sample => sample.x));
@@ -298,8 +326,13 @@ export class FinaleNameSystem {
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
       const sample = samples[i];
-      const tx = (sample.x - CANVAS_WIDTH / 2) * scale;
-      const ty = (CANVAS_HEIGHT / 2 - sample.y) * scale;
+      // 沿字形内部相邻采样点移动，避免光点横跨两笔之间的留白。
+      const key = sample.y * CANVAS_WIDTH + sample.x;
+      this.neighbors[i] = sampleIndex.get(key + step) ?? sampleIndex.get(key + step * CANVAS_WIDTH) ?? i;
+      // 亚像素错位打散规则点阵，偏移始终小于一个采样间隔。
+      const jitter = step * .44;
+      const tx = (sample.x - CANVAS_WIDTH / 2 + (Math.random() - .5) * jitter) * scale;
+      const ty = (CANVAS_HEIGHT / 2 - sample.y + (Math.random() - .5) * jitter) * scale;
       this.targets[i3] = tx;
       this.targets[i3 + 1] = ty;
       this.targets[i3 + 2] = 0;
@@ -362,11 +395,13 @@ export class FinaleNameSystem {
       const traceDuration = path.length > 1 ? 0.30 : 0;
       if (local < traceDuration) {
         const position = local / traceDuration * (path.length - 1);
-        const index = Math.floor(position);
+        const index = Math.min(path.length - 2, Math.floor(position));
         const a = path[index], b = path[index + 1];
+        const angle = this.seeds[i] * 94;
+        const spread = Math.sin(local / traceDuration * Math.PI) * .14 * this.seeds[i];
         this.writeWorldPosition(this.positions, i3,
-          THREE.MathUtils.lerp(a.x, b.x, position - index),
-          THREE.MathUtils.lerp(a.y, b.y, position - index), 0);
+          THREE.MathUtils.lerp(a.x, b.x, position - index) + Math.cos(angle) * spread,
+          THREE.MathUtils.lerp(a.y, b.y, position - index) + Math.sin(angle) * spread, 0);
         continue;
       }
       const flight = (local - traceDuration) / (1 - traceDuration);
@@ -391,14 +426,20 @@ export class FinaleNameSystem {
     this.captureCameraBasis();
     const count = this.seeds.length;
     const drift = this.material.uniforms.uTime.value as number;
+    const motion = this.reducedMotion.matches ? 0 : Math.min(1, this.elapsed);
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
-      const breath = Math.sin(drift * 0.75 + this.seeds[i] * 18) * 0.014;
+      const seed = this.seeds[i];
+      const breath = Math.sin(drift * .75 + seed * 18) * .014;
+      // 少量光尘缓慢从笔画逸出，主体留在原位。
+      const phase = (this.elapsed * .24 + seed * 73) % 1;
+      const dust = seed < .028 ? Math.sin(Math.PI * phase) * motion : 0;
+      const flow = seed > .85 ? (.5 - .5 * Math.cos(drift * 1.6 + seed * 72)) * motion : 0;
+      const next = this.neighbors[i] * 3;
       this.writeWorldPosition(
-        this.positions,
-        i3,
-        this.targets[i3],
-        this.targets[i3 + 1] + breath,
+        this.positions, i3,
+        THREE.MathUtils.lerp(this.targets[i3], this.targets[next], flow) + Math.sin(phase * 5 + seed * 140) * dust * .33,
+        THREE.MathUtils.lerp(this.targets[i3 + 1], this.targets[next + 1], flow) + breath + dust * .66,
         this.targets[i3 + 2]
       );
     }

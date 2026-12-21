@@ -1,163 +1,129 @@
-export interface HandLandmark {
-  x: number; // 0-1, normalized
-  y: number;
-  z: number;
-}
+/// <reference types="vite/client" />
+import type { Hands, Results } from '@mediapipe/hands';
+import type { HandFrame } from './HandGestures';
 
-export interface HandTrackingResult {
-  detected: boolean;
-  landmarks: HandLandmark[];
-  palmCenter: HandLandmark | null;
-  indexFingerTip: HandLandmark | null;
-  isGrabbing: boolean;
-}
+const assets = new URL(import.meta.env.DEV ? './node_modules/@mediapipe/hands/' : './hands/', document.baseURI);
+let library: Promise<typeof Hands> | undefined;
 
-// MediaPipe Hands loaded from CDN
-declare const Hands: any;
-declare const Camera: any;
+function loadHands(): Promise<typeof Hands> {
+  library ??= new Promise<typeof Hands>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = new URL('hands.js', assets).href;
+    script.onload = () => {
+      const Model = (window as Window & { Hands?: typeof Hands }).Hands;
+      if (Model) resolve(Model);
+      else reject(new Error('手势组件未初始化'));
+    };
+    script.onerror = () => reject(new Error('手势组件加载失败'));
+    document.head.append(script);
+  }).catch(error => {
+    library = undefined;
+    throw error;
+  });
+  return library;
+}
 
 export class HandTracker {
-  private hands: any;
-  private camera: any;
-  private videoElement: HTMLVideoElement;
-  private canvasElement: HTMLCanvasElement | null = null;
-  private canvasCtx: CanvasRenderingContext2D | null = null;
+  private videoElement = document.createElement('video');
+  private canvasElement?: HTMLCanvasElement;
+  private canvasCtx?: CanvasRenderingContext2D | null;
+  private session = 0;
+  private frameId = 0;
+  private stream?: MediaStream;
+  private hands?: Hands;
+  private pending?: Promise<void>;
+  private closing = Promise.resolve();
+  private onTracking?: (frame: HandFrame) => void;
+  onError?: () => void;
 
-  private isRunning: boolean = false;
-  private onTracking: ((result: HandTrackingResult) => void) | null = null;
-  private grabThreshold: number = 0.08;
-
-  constructor() {
-    this.videoElement = document.createElement('video');
-    this.videoElement.style.display = 'none';
-    document.body.appendChild(this.videoElement);
+  setOnTracking(callback: (frame: HandFrame) => void): void {
+    this.onTracking = callback;
   }
 
-  async start(canvasElement?: HTMLCanvasElement): Promise<boolean> {
+  async start(canvas?: HTMLCanvasElement, twoHands = false): Promise<boolean> {
+    this.stop();
+    const id = this.session;
+    const fail = () => {
+      if (id !== this.session) return;
+      this.stop();
+      this.onError?.();
+    };
     try {
-      // Load MediaPipe Hands from CDN
-      await this.loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js');
-      await this.loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js');
-
-      // Create Hands instance
-      this.hands = new (window as any).Hands({
-        locateFile: (file: string) => {
-          return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
-        }
-      });
-
-      this.hands.setOptions({
-        maxNumHands: 1,
-        modelComplexity: 0,
-        minDetectionConfidence: 0.5,
-        minTrackingConfidence: 0.5,
-      });
-
-      this.hands.onResults((results: any) => this.onResults(results));
-
-      // Get camera stream
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 640, height: 480, facingMode: 'user' }
+        video: { width: 640, height: 480, facingMode: 'user' }, audio: false,
       });
-
-      this.videoElement.srcObject = stream;
-      this.videoElement.play();
-
-      if (canvasElement) {
-        this.canvasElement = canvasElement;
-        this.canvasCtx = canvasElement.getContext('2d');
+      // 权限弹窗未关闭时也可以取消；过期的流一经返回就释放。
+      if (id !== this.session) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
       }
-
-      // Create Camera instance
-      this.camera = new (window as any).Camera(this.videoElement, {
-        onFrame: async () => {
-          if (this.isRunning && this.hands) {
-            await this.hands.send({ image: this.videoElement });
-          }
-        },
-        width: 640,
-        height: 480,
+      this.stream = stream;
+      const video = this.videoElement;
+      stream.getVideoTracks()[0].addEventListener('ended', fail, { once: true });
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      const [Model] = await Promise.all([loadHands(), video.play(), this.closing]);
+      if (id !== this.session) return false;
+      const hands = this.hands = new Model({ locateFile: file => new URL(file, assets).href });
+      this.canvasElement = canvas;
+      this.canvasCtx = canvas?.getContext('2d');
+      hands.setOptions({
+        maxNumHands: twoHands ? 2 : 1, modelComplexity: 0,
+        minDetectionConfidence: 0.6, minTrackingConfidence: 0.55,
       });
-
-      await this.camera.start();
-      this.isRunning = true;
-
+      hands.onResults(results => {
+        if (id !== this.session) return;
+        if (canvas) this.drawHand(results);
+        this.onTracking?.({
+          hands: results.multiHandLandmarks ?? [],
+          aspect: video.videoWidth / video.videoHeight || 4 / 3,
+        });
+      });
+      this.pending = hands.initialize();
+      await this.pending;
+      if (id !== this.session) return false;
+      let next = 0;
+      let lastTime = -1;
+      const process = async (now: number) => {
+        if (id !== this.session) return;
+        if (now >= next && video.readyState >= 2 && video.currentTime !== lastTime) {
+          next = now + 50;
+          lastTime = video.currentTime;
+          try {
+            this.pending = hands.send({ image: video });
+            await this.pending;
+          } catch {
+            fail();
+            return;
+          }
+        }
+        if (id === this.session) this.frameId = requestAnimationFrame(process);
+      };
+      this.frameId = requestAnimationFrame(process);
       return true;
-    } catch (error) {
-      console.error('Failed to start hand tracking:', error);
+    } catch {
+      if (id === this.session) this.stop();
       return false;
     }
   }
 
-  private loadScript(src: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (document.querySelector(`script[src="${src}"]`)) {
-        resolve();
-        return;
-      }
-      const script = document.createElement('script');
-      script.src = src;
-      script.crossOrigin = 'anonymous';
-      script.onload = () => resolve();
-      script.onerror = reject;
-      document.head.appendChild(script);
-    });
-  }
-
   stop(): void {
-    this.isRunning = false;
-    if (this.camera) {
-      this.camera.stop();
+    ++this.session;
+    cancelAnimationFrame(this.frameId);
+    this.stream?.getTracks().forEach(track => track.stop());
+    this.stream = undefined;
+    this.videoElement.srcObject = null;
+    const previous = this.hands;
+    if (previous) {
+      this.closing = Promise.resolve(this.pending).catch(() => {}).then(() => previous.close()).catch(() => {});
     }
-    if (this.videoElement.srcObject) {
-      const tracks = (this.videoElement.srcObject as MediaStream).getTracks();
-      tracks.forEach(track => track.stop());
-    }
+    this.hands = undefined;
+    this.pending = undefined;
+    if (this.canvasElement) this.canvasCtx?.clearRect(0, 0, this.canvasElement.width, this.canvasElement.height);
   }
 
-  private onResults(results: any): void {
-    if (this.canvasCtx && this.canvasElement) {
-      this.drawHand(results);
-    }
-    const trackingResult = this.processResults(results);
-    if (this.onTracking) {
-      this.onTracking(trackingResult);
-    }
-  }
-
-  private processResults(results: any): HandTrackingResult {
-    const defaultResult: HandTrackingResult = {
-      detected: false, landmarks: [], palmCenter: null, indexFingerTip: null, isGrabbing: false,
-    };
-
-    if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
-      return defaultResult;
-    }
-
-    const landmarks = results.multiHandLandmarks[0];
-    const handLandmarks: HandLandmark[] = landmarks.map((l: any) => ({ x: l.x, y: l.y, z: l.z }));
-    const palmCenter = handLandmarks[0];
-    const indexFingerTip = handLandmarks[8];
-
-    // Grab detection
-    const thumbTip = handLandmarks[4];
-    const indexTip = handLandmarks[8];
-    const distance = Math.sqrt(
-      Math.pow(thumbTip.x - indexTip.x, 2) +
-      Math.pow(thumbTip.y - indexTip.y, 2) +
-      Math.pow(thumbTip.z - indexTip.z, 2)
-    );
-
-    return {
-      detected: true,
-      landmarks: handLandmarks,
-      palmCenter,
-      indexFingerTip,
-      isGrabbing: distance < this.grabThreshold,
-    };
-  }
-
-  private drawHand(results: any): void {
+  private drawHand(results: Results): void {
     if (!this.canvasCtx || !this.canvasElement) return;
     const ctx = this.canvasCtx;
     const canvas = this.canvasElement;
@@ -204,16 +170,4 @@ export class HandTracker {
     }
   }
 
-  setOnTracking(callback: (result: HandTrackingResult) => void): void {
-    this.onTracking = callback;
-  }
-
-  isActive(): boolean {
-    return this.isRunning;
-  }
-
-  dispose(): void {
-    this.stop();
-    this.videoElement.remove();
-  }
 }

@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { Engine } from './core/Engine';
 import { ParticleSystem } from './particles/ParticleSystem';
 import { InputManager } from './interaction/InputManager';
-import { HandTracker, HandTrackingResult } from './interaction/HandTracker';
+import { HandTracker } from './interaction/HandTracker';
+import { pinchRatio, type HandFrame } from './interaction/HandGestures';
+import { GiftHands } from './ui/GiftHands';
 import { ThemeManager } from './utils/ThemeManager';
 import { UIManager } from './ui/UIManager';
 import { ParticleConfig, InteractionData, AppState } from './types';
@@ -12,7 +14,7 @@ import { CosmicAudio } from './audio/CosmicAudio';
 import { showGiftIntro } from './ui/GiftIntro';
 import { MeteorSystem } from './effects/MeteorSystem';
 import { showGiftWish } from './ui/GiftWish';
-import { bindStarGesture, GiftStarTrails } from './ui/GiftStarTrails';
+import { bindStarGesture, GiftStarTrails, type StarTrailPoint } from './ui/GiftStarTrails';
 import { FinaleNameSystem } from './effects/FinaleNameSystem';
 import {
   hideFinaleCaption,
@@ -21,9 +23,7 @@ import {
   showGiftHint,
 } from './ui/GiftHint';
 
-const EXPLOSION_LIGHT_MAX_OPACITY = 0.42;
-const EXPLOSION_LIGHT_MAX_SCALE = 16;
-const EXPLOSION_LIGHT_DURATION = 0.9;
+const SPHERE_RADIUS = 7;
 
 // 主应用类
 class ParticleDreamscape {
@@ -33,7 +33,10 @@ class ParticleDreamscape {
   private outerRingSystem!: ParticleSystem;
   private centerCoreSystem!: ParticleSystem;
   private inputManager!: InputManager;
-  private handTracker!: HandTracker;
+  private readonly handTracker = new HandTracker();
+  private readonly giftHands?: GiftHands;
+  private debugSession = 0;
+  private debugStarting = false;
   private themeManager: ThemeManager;
   private uiManager: UIManager;
 
@@ -56,8 +59,11 @@ class ParticleDreamscape {
     force: 0,
     type: 'attract',
   };
-  private explosionLight!: THREE.Sprite; // 爆发光效
-  private explosionLightStartedAt: number | null = null;
+  private readonly ripple = document.createElement('div');
+  private lastRippleTime = -Infinity;
+  private lastTouchTime = -Infinity;
+  private readonly lastTouch = new THREE.Vector3();
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private canvas!: HTMLCanvasElement;
   private sphereGlowSprite!: THREE.Sprite;
   private meteorSystem!: MeteorSystem;
@@ -118,33 +124,37 @@ class ParticleDreamscape {
     this.inputManager = new InputManager(
       this.canvas,
       this.engine.camera.camera,
-      this.particleSystem.mesh,
+      SPHERE_RADIUS,
       showControls ? undefined : () => this.catchReadyMeteor()
     );
 
-    // 初始化手势追踪器
-    this.handTracker = new HandTracker();
-
-    // 创建手势追踪预览 canvas
-    this.handCanvas = document.createElement('canvas');
-    this.handCanvas.width = 200;
-    this.handCanvas.height = 150;
-    this.handCanvas.style.cssText = `
-      position: fixed;
-      bottom: 80px;
-      right: 20px;
-      width: 200px;
-      height: 150px;
-      border-radius: 8px;
-      border: 2px solid rgba(255, 255, 255, 0.3);
-      z-index: 100;
-      display: none;
-      pointer-events: none;
-    `;
-    document.body.appendChild(this.handCanvas);
-
-    // 设置手势追踪回调
-    this.handTracker.setOnTracking((result) => this.onHandTracking(result));
+    if (showControls) {
+      this.handCanvas = document.createElement('canvas');
+      this.handCanvas.width = 200;
+      this.handCanvas.height = 150;
+      this.handCanvas.style.cssText = 'position:fixed;bottom:80px;right:20px;border-radius:8px;z-index:100;display:none;pointer-events:none';
+      document.body.appendChild(this.handCanvas);
+      this.handTracker.setOnTracking(frame => this.onHandTracking(frame));
+      this.handTracker.onError = () => this.stopDebugTracking();
+      const signal = this.canvasGestures.signal;
+      window.addEventListener('toggleHandTracking', () => void this.toggleHandTracking(), { signal });
+      window.addEventListener('pagehide', () => this.stopDebugTracking(), { signal });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this.stopDebugTracking();
+      }, { signal });
+    } else {
+      this.giftHands = new GiftHands(this.handTracker, {
+        draw: points => this.drawTrail(points),
+        release: (x, y) => this.tryTriggerGiftMeteor(x, y),
+        touch: (x, y, spread) => {
+          this.touchSky({
+            position: this.inputManager.project(x, y),
+            type: spread ? 'repel' : 'attract',
+            force: spread ? 11 : 8,
+          });
+        },
+      });
+    }
 
     // 设置回调
     this.setupCallbacks();
@@ -165,15 +175,15 @@ class ParticleDreamscape {
     const sphereConfig: ParticleConfig = {
       count: 18000,
       emitterType: 'sphere',
-      sphereRadius: 7,
+      sphereRadius: SPHERE_RADIUS,
       ringRadius: 11,
       ringWidth: 3,
       ringAngle: Math.PI / 5,
       gravity: 0,
-      friction: 0.97,
+      friction: 0.94,
       returnForce: 10,
-      returnSpeed: 0.03,
-      interactionRadius: 40,
+      returnSpeed: 0.095,
+      interactionRadius: 9,
       interactionForce: 120,
     };
 
@@ -196,10 +206,10 @@ class ParticleDreamscape {
       ringWidth: 3,
       ringAngle: Math.PI / 5,
       gravity: 0,
-      friction: 0.97,
+      friction: 0.94,
       returnForce: 10,
-      returnSpeed: 0.04,
-      interactionRadius: 40,
+      returnSpeed: 0.10,
+      interactionRadius: 9,
       interactionForce: 120,
     };
     this.centerCoreSystem = new ParticleSystem(coreConfig);
@@ -214,15 +224,15 @@ class ParticleDreamscape {
     const innerRingConfig: ParticleConfig = {
       count: 12000,
       emitterType: 'ring',
-      sphereRadius: 7,
+      sphereRadius: SPHERE_RADIUS,
       ringRadius: 11,
       ringWidth: 4,
       ringAngle: Math.PI / 5,
       gravity: 0,
-      friction: 0.97,
+      friction: 0.94,
       returnForce: 10,
-      returnSpeed: 0.03,
-      interactionRadius: 40,
+      returnSpeed: 0.095,
+      interactionRadius: 9,
       interactionForce: 120,
     };
 
@@ -238,15 +248,15 @@ class ParticleDreamscape {
     const outerRingConfig: ParticleConfig = {
       count: 25000,
       emitterType: 'ring',
-      sphereRadius: 7,
+      sphereRadius: SPHERE_RADIUS,
       ringRadius: 22,
       ringWidth: 16,
       ringAngle: Math.PI / 5,
       gravity: 0,
-      friction: 0.97,
+      friction: 0.94,
       returnForce: 10,
-      returnSpeed: 0.03,
-      interactionRadius: 40,
+      returnSpeed: 0.095,
+      interactionRadius: 9,
       interactionForce: 120,
     };
 
@@ -261,8 +271,8 @@ class ParticleDreamscape {
     // 创建球体光晕
     this.createSphereGlow();
 
-    // 创建超新星爆发光效（初始隐藏）
-    this.createExplosionLight();
+    this.ripple.className = 'star-ripple';
+    document.body.append(this.ripple);
 
     // 创建背景粒子
     this.createBackgroundParticles();
@@ -303,86 +313,41 @@ class ParticleDreamscape {
     this.sphereGlowSprite = sprite;
   }
 
-  private createExplosionLight(): void {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, 512, 512);
+  private respondToTap(x: number, y: number, collected: boolean): void {
+    // 只复用一个屏幕涟漪，让点击反馈避开三维透视、辉光和残影。
+    const interval = this.elapsedTime - this.lastRippleTime;
+    if (!collected && interval < 0.15) return;
+    this.lastRippleTime = this.elapsedTime;
+    const strength = collected ? 0.68 : interval < 0.5 ? 0.14 : 0.28;
+    const diameter = Math.min(144, innerHeight * 0.23, innerWidth * 0.26) * (collected ? 1 : 0.58);
+    this.ripple.style.left = x + 'px';
+    this.ripple.style.top = y + 'px';
+    this.ripple.style.width = diameter + 'px';
+    this.ripple.style.color = starMoments[Math.max(0, this.interactiveMeteorCount - 1) % starMoments.length].trail;
+    const reduced = this.reducedMotion.matches;
+    this.ripple.getAnimations().forEach(animation => animation.cancel());
+    this.ripple.animate([
+      { opacity: strength, transform: reduced ? 'scale(.5)' : 'scale(.18)' },
+      { opacity: 0, transform: reduced ? 'scale(.5)' : 'scale(1)' },
+    ], { duration: reduced ? 160 : 560, easing: 'ease-out' });
 
-    // 超新星爆发光效 - 白色中心，向外渐变为蓝色
-    const gradient = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
-    gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    gradient.addColorStop(0.1, 'rgba(200, 220, 255, 0.9)');
-    gradient.addColorStop(0.3, 'rgba(100, 150, 255, 0.5)');
-    gradient.addColorStop(0.6, 'rgba(50, 80, 200, 0.2)');
-    gradient.addColorStop(1, 'rgba(20, 30, 100, 0)');
-
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 512, 512);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    const material = new THREE.SpriteMaterial({
-      map: texture,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-
-    this.explosionLight = new THREE.Sprite(material);
-    this.explosionLight.scale.set(0, 0, 0);
-    this.explosionLight.renderOrder = 2;
-    this.engine.scene.add(this.explosionLight);
+    if (reduced || !collected) return;
+    const point = this.inputManager.project(x, y);
+    if (point && point.length() <= SPHERE_RADIUS + .01) this.particleSystem.ripple(point, true);
   }
 
-  private triggerExplosion(screenX: number, screenY: number): void {
-    // 将屏幕坐标转换为 3D 世界坐标（在 z=0 平面上）
-    const mouse = new THREE.Vector2(
-      (screenX / window.innerWidth) * 2 - 1,
-      -(screenY / window.innerHeight) * 2 + 1
-    );
-
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(mouse, this.engine.camera.camera);
-
-    // 与 z=0 平面求交
-    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-    const intersection = new THREE.Vector3();
-    raycaster.ray.intersectPlane(plane, intersection);
-
-    if (!intersection) return;
-
-    // 触发爆发
-    const now = this.elapsedTime;
-    this.currentInteraction = {
-      ...this.currentInteraction,
-      explosionTime: now,
-      explosionPos: intersection.clone(),
-      explosionForce: 250,
-    };
-
-    // 爆发光效动画
-    this.explosionLight.position.copy(intersection);
-    this.explosionLight.material.opacity = EXPLOSION_LIGHT_MAX_OPACITY;
-    this.explosionLight.scale.setScalar(1);
-
-    this.explosionLightStartedAt = now;
-  }
-
-  private updateExplosionLight(): void {
-    if (this.explosionLightStartedAt === null) return;
-
-    const progress = Math.min(
-      (this.elapsedTime - this.explosionLightStartedAt) / EXPLOSION_LIGHT_DURATION,
-      1
-    );
-    this.explosionLight.material.opacity = EXPLOSION_LIGHT_MAX_OPACITY * (1 - progress) ** 2;
-    this.explosionLight.scale.setScalar(THREE.MathUtils.lerp(1, EXPLOSION_LIGHT_MAX_SCALE, progress));
-    if (progress === 1) {
-      this.explosionLightStartedAt = null;
-      this.explosionLight.scale.setScalar(0);
+  private touchSky({ position, force, type }: InteractionData): void {
+    if (!position || this.shouldBlockFinaleInteraction()) return;
+    const now = performance.now();
+    const dt = now - this.lastTouchTime;
+    const speed = position.distanceTo(this.lastTouch) / Math.max(8, dt);
+    this.lastTouchTime = now;
+    this.lastTouch.copy(position);
+    if (!this.reducedMotion.matches && this.interactiveMeteorReady && dt < 140 &&
+        speed > .035 && position.length() <= SPHERE_RADIUS + .01) {
+      this.particleSystem.ripple(position, false);
     }
+    Object.assign(this.currentInteraction, { position, type, force: Math.min(force, 12) });
   }
 
   private createBackgroundParticles(): void {
@@ -455,7 +420,7 @@ class ParticleDreamscape {
 
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           float sizeMult = 1.0 + twinkle * 0.6;
-          gl_PointSize = size * sizeMult * (200.0 / -mvPosition.z);
+          gl_PointSize = min(5.0, size * sizeMult * (200.0 / -mvPosition.z));
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
@@ -515,9 +480,10 @@ class ParticleDreamscape {
     this.engine.setUpdateCallback((deltaTime) => {
       // 累计时间
       this.elapsedTime += deltaTime;
-      this.updateExplosionLight();
+      this.currentInteraction.force *= Math.exp(-9 * deltaTime);
+      if (this.currentInteraction.force < 0.05) this.currentInteraction.position = null;
       this.updateSky(deltaTime);
-      this.meteorSystem.update(deltaTime);
+      this.meteorSystem.update(Math.min(deltaTime, 1));
       this.finaleNameSystem.update(deltaTime);
 
       // 手势追踪时平滑过渡相机参数
@@ -555,7 +521,8 @@ class ParticleDreamscape {
 
     // 设置交互回调
     this.inputManager.setOnInteraction((data) => {
-      this.currentInteraction = data;
+      if (this.shouldBlockFinaleInteraction() || this.handTrackingEnabled || this.giftHands?.running) return;
+      this.touchSky(data);
     });
 
     // 设置旋转回调
@@ -624,17 +591,12 @@ class ParticleDreamscape {
       this.uiManager.updateFPS(this.engine.getFPS());
     }, 500);
 
-    // 手势追踪切换事件
-    window.addEventListener('toggleHandTracking', () => {
-      this.toggleHandTracking();
-    });
-
     // 空白处轻点接星，拖动仍由相机处理。
     this.canvas.style.touchAction = 'none';
     bindStarGesture(this.canvas, this.canvasGestures.signal, (x, y) => {
       if (this.shouldBlockFinaleInteraction()) return;
-      this.triggerExplosion(x, y);
-      this.tryTriggerGiftMeteor(x, y);
+      if (!this.interactiveMeteorReady) this.respondToTap(x, y, false);
+      else this.tryTriggerGiftMeteor(x, y);
     });
   }
 
@@ -661,9 +623,12 @@ class ParticleDreamscape {
     hideGiftHint();
     const message = config.messages[this.interactiveMeteorCount % config.messages.length];
     this.interactiveMeteorCount += 1;
+    this.respondToTap(screenX, screenY, true);
     const shouldStartFinale = giftConfig.finale.enabled
       && this.interactiveMeteorCount >= giftConfig.finale.triggerAfter;
+    this.giftHands?.collected(shouldStartFinale);
     if (shouldStartFinale) {
+      if (!this.giftHands) this.stopDebugTracking();
       this.finaleSequenceActive = true;
       this.canvas.style.cursor = '';
     }
@@ -720,6 +685,7 @@ class ParticleDreamscape {
             ? `—— ${giftConfig.sender} · ${giftConfig.date}`
             : `—— ${giftConfig.sender}`;
           showFinaleCaption(config.title, signOff, giftConfig.recipient, config.letter);
+          this.giftHands?.finale();
         },
       }
     );
@@ -744,13 +710,23 @@ class ParticleDreamscape {
     if (!giftConfig.interactiveMeteor.enabled || !giftConfig.interactiveMeteor.messages.length) return;
     this.finaleSequenceActive = false;
     this.interactiveMeteorReady = true;
+    this.giftHands?.ready(this.interactiveMeteorCount);
     this.readyStar = showGiftHint(giftConfig.finale.interactionHint, this.interactiveMeteorCount, () => this.catchReadyMeteor());
     this.hintGestures = new AbortController();
     bindStarGesture(this.readyStar, this.hintGestures.signal,
-      (x, y) => this.tryTriggerGiftMeteor(x, y), points => {
-        this.starTrails.draw(points);
-        if (points.length > 1) this.sound?.trail(this.interactiveMeteorCount, points[points.length - 1].speed);
-      });
+      (x, y) => this.tryTriggerGiftMeteor(x, y), points => this.drawTrail(points));
+  }
+
+  private drawTrail(points: StarTrailPoint[]): void {
+    this.readyStar?.classList.toggle('is-drawing', points.length > 0);
+    this.starTrails.draw(points);
+    if (points.length < 2) return;
+    const { position, speed } = points[points.length - 1];
+    this.sound?.trail(this.interactiveMeteorCount, speed);
+    this.touchSky({
+      position: this.inputManager.project((position.x + 1) * innerWidth / 2, (1 - position.y) * innerHeight / 2),
+      force: 8, type: 'attract',
+    });
   }
 
   private catchReadyMeteor(): void {
@@ -782,40 +758,50 @@ class ParticleDreamscape {
     this.cameraSpeedAnimationFrame = window.requestAnimationFrame(animate);
   }
 
-  private async toggleHandTracking(): Promise<void> {
-    if (this.handTrackingEnabled) {
-      // 停止手势追踪
-      this.handTracker.stop();
-      this.handTrackingEnabled = false;
-      this.handCanvas.style.display = 'none';
-      this.uiManager.showToast({ type: 'info', message: '手势追踪已关闭' });
-    } else {
-      // 启动手势追踪
-      this.uiManager.showToast({ type: 'info', message: '正在启动摄像头...' });
-      const success = await this.handTracker.start(this.handCanvas);
-      if (success) {
-        this.handTrackingEnabled = true;
-        this.handCanvas.style.display = 'block';
-        this.uiManager.showToast({ type: 'success', message: '手势追踪已开启 - 用手靠近粒子球交互' });
-      } else {
-        this.uiManager.showToast({ type: 'error', message: '无法访问摄像头，请检查权限' });
-      }
-    }
+  private stopDebugTracking(): void {
+    ++this.debugSession;
+    this.handTracker.stop();
+    this.debugStarting = false;
+    this.handTrackingEnabled = false;
+    this.handCanvas.style.display = 'none';
+    this.uiManager.setHandTracking(false);
+    this.handDepthHistory = [];
+    this.prevHandPosition = null;
+    this.currentInteraction.position = null;
   }
 
-  private onHandTracking(result: HandTrackingResult): void {
-    if (!result.detected || !result.indexFingerTip) {
-      // 没有检测到手，停止交互
-      this.currentInteraction = {
-        position: null,
-        force: 0,
-        type: 'attract',
-      };
+  private async toggleHandTracking(): Promise<void> {
+    if (this.handTrackingEnabled || this.debugStarting || this.shouldBlockFinaleInteraction()) {
+      this.stopDebugTracking();
+      return;
+    }
+    const id = ++this.debugSession;
+    this.debugStarting = true;
+    this.uiManager.showToast({ type: 'info', message: '正在启动摄像头…' });
+    const success = await this.handTracker.start(this.handCanvas);
+    if (id !== this.debugSession) return;
+    if (!success) {
+      this.stopDebugTracking();
+      this.uiManager.showToast({ type: 'error', message: '摄像头或手势模型不可用' });
+      return;
+    }
+    this.debugStarting = false;
+    this.targetTheta = this.engine.camera.getTheta();
+    this.targetPhi = this.engine.camera.getPhi();
+    this.targetCameraRadius = this.engine.camera.getRadius();
+    this.handTrackingEnabled = true;
+    this.handCanvas.style.display = 'block';
+    this.uiManager.showToast({ type: 'success', message: '手势追踪已开启' });
+  }
+
+  private onHandTracking({ hands, aspect }: HandFrame): void {
+    const hand = hands[0];
+    if (!hand) {
+      this.currentInteraction.position = null;
       this.prevHandPosition = null;
       return;
     }
-
-    const fingerTip = result.indexFingerTip;
+    const fingerTip = hand[8];
 
     // 使用 z 坐标控制相机缩放
     const depth = fingerTip.z;
@@ -849,19 +835,11 @@ class ParticleDreamscape {
     // 保存当前位置
     this.prevHandPosition = { x: normalizedX, y: normalizedY };
 
-    // 映射到 3D 空间
-    const worldX = (normalizedX - 0.5) * 60;
-    const worldY = -(normalizedY - 0.5) * 40;
-    const worldZ = 0;
-
-    // 根据手势状态决定交互类型
-    const interactionType = result.isGrabbing ? 'repel' : 'attract';
-    const force = result.isGrabbing ? 80 : 50;
-
+    const grabbing = pinchRatio(hand, aspect) < 0.3;
     this.currentInteraction = {
-      position: new THREE.Vector3(worldX, worldY, worldZ),
-      force: force,
-      type: interactionType,
+      position: this.inputManager.project(normalizedX * innerWidth, normalizedY * innerHeight),
+      force: grabbing ? 10 : 7,
+      type: grabbing ? 'repel' : 'attract',
     };
   }
 
@@ -940,7 +918,11 @@ class ParticleDreamscape {
   dispose(): void {
     this.canvasGestures.abort();
     this.hintGestures?.abort();
+    this.giftHands?.dispose();
+    this.handTracker.stop();
+    this.handCanvas?.remove();
     this.starTrails.dispose();
+    this.ripple.remove();
     this.sound?.dispose();
     if (this.nextMeteorTimer !== null) window.clearTimeout(this.nextMeteorTimer);
     if (this.openingMeteorTimer !== null) window.clearTimeout(this.openingMeteorTimer);

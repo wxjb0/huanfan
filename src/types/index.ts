@@ -33,10 +33,6 @@ export interface InteractionData {
   position: THREE.Vector3 | null;
   force: number;
   type: 'attract' | 'repel' | 'flow';
-  // 超新星爆发
-  explosionTime?: number;    // 爆发开始时间（秒）
-  explosionPos?: THREE.Vector3; // 爆发中心位置
-  explosionForce?: number;   // 爆发强度
 }
 
 // 主题配置

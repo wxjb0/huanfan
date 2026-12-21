@@ -373,19 +373,22 @@ export class UIManager {
 
   private toggleHandTracking(): void {
     const btn = document.getElementById('btnHandTracking');
-    btn?.classList.toggle('active');
-    const isActive = btn?.classList.contains('active');
+    this.setHandTracking(!btn?.classList.contains('active'));
+    window.dispatchEvent(new CustomEvent('toggleHandTracking'));
+  }
+
+  setHandTracking(isActive: boolean): void {
+    const btn = document.getElementById('btnHandTracking');
+    if (!btn) return;
+    btn.classList.toggle('active', isActive);
 
     if (isActive) {
-      btn!.style.background = 'rgba(100, 200, 255, 0.3)';
-      btn!.style.border = '1px solid rgba(100, 200, 255, 0.5)';
+      btn.style.background = 'rgba(100, 200, 255, 0.3)';
+      btn.style.border = '1px solid rgba(100, 200, 255, 0.5)';
     } else {
-      btn!.style.background = 'rgba(255, 255, 255, 0.1)';
-      btn!.style.border = '1px solid rgba(255, 255, 255, 0.2)';
+      btn.style.background = 'rgba(255, 255, 255, 0.1)';
+      btn.style.border = '1px solid rgba(255, 255, 255, 0.2)';
     }
-
-    // 触发主应用的手势追踪切换
-    window.dispatchEvent(new CustomEvent('toggleHandTracking'));
   }
 
   private showSettingsPanel(): void {

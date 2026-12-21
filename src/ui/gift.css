@@ -86,3 +86,102 @@
 @media (prefers-reduced-motion: reduce) {
   .gift-letter[open], .gift-letter[open]::backdrop { animation: none; }
 }
+
+.star-ripple {
+  position: fixed;
+  z-index: 8300;
+  pointer-events: none;
+  opacity: 0;
+  translate: -50% -50%;
+  aspect-ratio: 1;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: radial-gradient(circle, currentColor, transparent 38%);
+}
+
+.gift-hand, .gift-hand-status, .gift-fingertip, .gift-heart-caption, .gift-heart-sky {
+  position: fixed;
+  z-index: 8750;
+  pointer-events: none;
+  font: 400 15px/1.65 "Songti SC", "STSong", serif;
+  color: #ffe2ad;
+  text-shadow: 0 1px 6px #050812, 0 0 12px #050812;
+}
+.gift-hand {
+  pointer-events: auto;
+  cursor: pointer;
+  top: max(16px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  min-height: 46px;
+  padding: 0 15px;
+  border: 1px solid #ffe2ad40;
+  border-radius: 30px;
+  background: #060c19ad;
+  font-size: 14px;
+  letter-spacing: .06em;
+}
+.gift-hand::before { content: '✧'; margin-right: 7px; }
+.gift-hand[aria-pressed=true]::before { content: '●'; color: #91f6de; font-size: 10px; }
+.gift-hand:focus-visible { outline: 1px solid #ffe2ad; outline-offset: 3px; }
+.gift-hand-status, .gift-heart-caption {
+  left: 50%;
+  translate: -50% 0;
+  width: min(92vw, 440px);
+  text-align: center;
+  text-wrap: balance;
+}
+.gift-hand-status { bottom: max(7vh, calc(16px + env(safe-area-inset-bottom))); }
+.gift-hand-status:empty { display: none; }
+.gift-hand-status:not(:empty) {
+  padding: 6px 8px;
+  background: radial-gradient(ellipse, #030618ca, transparent 72%);
+}
+body:has(.gift-finale-copy) .gift-hand-status { bottom: auto; top: max(18vh, 72px); }
+.gift-heart-caption { top: 26%; opacity: 0; }
+.gift-heart-sky { inset: 0; width: 100%; height: 100%; }
+.hand-mode:has(.gift-fingertip.holding:not([hidden])) .gift-interaction-hint { opacity: 0; }
+.gift-hand-dust {
+  position: fixed;
+  pointer-events: none;
+  z-index: 8700;
+  opacity: 0;
+  margin: -1px;
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+}
+.gift-fingertip {
+  left: 0;
+  top: 0;
+  width: 42px;
+  height: 42px;
+  margin: -21px;
+  background: radial-gradient(circle, currentColor, transparent 17%, transparent 100%);
+  transition: transform 75ms linear;
+}
+.gift-fingertip::before, .gift-fingertip::after {
+  content: '';
+  position: absolute;
+  inset: 11px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 58% 40%, 100% 50%, 58% 60%, 50% 100%, 42% 60%, 0 50%, 42% 40%);
+}
+.gift-fingertip::after {
+  inset: 5px;
+  clip-path: none;
+  border: 1px dotted currentColor;
+  border-radius: 50%;
+  background: none;
+  opacity: .45;
+}
+.gift-fingertip.holding::after { border-style: solid; inset: 2px; opacity: .85; }
+@media (max-height: 440px) {
+  .gift-hand-status, .gift-heart-caption { font-size: 13px; }
+  body:has(.gift-finale-copy) .gift-hand-status { top: 18px; width: calc(100vw - 310px); }
+  .gift-hand-status { bottom: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gift-fingertip { transition: none; }
+}

@@ -92,7 +92,7 @@ export const giftConfig: GiftConfig = {
     scatterDuration: 2.4,
     sampleStep: 3,
     maxParticles: 3200,
-    veilOpacity: 0.98,
+    veilOpacity: 0.91,
     quietRotateSpeed: 0.06,
     interactionHint: '轻点接星，从亮星划出星迹',
     title: '生日快乐',
